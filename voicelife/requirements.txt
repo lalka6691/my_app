@@ -1,0 +1,12 @@
+faster-whisper==1.2.1
+av==14.2.0
+ollama==0.4.7
+pydantic==2.10.4
+openpyxl==3.1.5
+python-dotenv==1.0.1
+requests==2.34.2
+silero-vad
+torch
+fastapi==0.168.0
+uvicorn==0.57.0
+python-multipart==0.0.34

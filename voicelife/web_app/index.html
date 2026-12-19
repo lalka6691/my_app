@@ -1,0 +1,166 @@
+﻿<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VoiceLife — Веб-редактор дневника</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <div class="header-top">
+                <h1>🎙️ VoiceLife</h1>
+                <div class="header-actions">
+                    <button id="themeToggle" class="theme-toggle" title="Сменить тему">🌙 Тема</button>
+                    <button id="refreshBtn" class="btn btn-primary">🔄 Обновить</button>
+                    <button id="exportBtn" class="btn btn-success">📊 Excel</button>
+                </div>
+            </div>
+            <p class="subtitle">Веб-редактор голосового дневника</p>
+            <div class="status-bar" id="statusBar">
+                <span id="statusDot" class="status-dot"></span>
+                <span id="statusText">Подключение к серверу...</span>
+            </div>
+        </header>
+        <main>
+            <section id="daysListSection">
+                <h2>📅 Календарь дней</h2>
+                <div class="toolbar">
+                    <div class="search-box">
+                        <input type="text" id="searchInput" placeholder="Поиск по дням...">
+                    </div>
+                    <span class="count" id="daysCount">0 дней</span>
+                </div>
+                <div id="daysGrid" class="days-grid"></div>
+                <div id="emptyState" class="empty-state" style="display: none;">
+                    <p>Дней не найдено. Запустите обработку на сервере.</p>
+                </div>
+            </section>
+            <section id="dayEditorSection" style="display: none;">
+                <div class="editor-header">
+                    <button id="backToListBtn" class="btn btn-secondary">← Назад к списку</button>
+                    <h2 id="editorTitle">Редактирование дня</h2>
+                    <button id="saveBtn" class="btn btn-success">💾 Сохранить</button>
+                </div>
+                <div class="tabs">
+                    <button class="tab-btn active" onclick="showTab('main')">Основное</button>
+                    <button class="tab-btn" onclick="showTab('structured')">Структура</button>
+                    <button class="tab-btn" onclick="showTab('audio')">Аудио</button>
+                </div>
+                <form id="dayForm">
+                    <input type="hidden" id="fieldLogicalDate">
+                    <div id="tab-main">
+                        <div class="form-group">
+                            <label>Дата</label>
+                            <input type="text" id="fieldDate" readonly>
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label>Цвет дня</label>
+                                <select id="fieldDayColor">
+                                    <option value="green">🟢 Green</option>
+                                    <option value="blue">🔵 Blue</option>
+                                    <option value="yellow">🟡 Yellow</option>
+                                    <option value="red">🔴 Red</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label>Требует проверки</label>
+                                <select id="fieldNeedsReview">
+                                    <option value="0">Нет</option>
+                                    <option value="1">Да</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label>Микро-вывод</label>
+                            <textarea id="fieldMicroSummary" rows="2"></textarea>
+                        </div>
+                        <div class="form-group">
+                            <label>Пробуждение (JSON)</label>
+                            <textarea id="fieldWakeUp" rows="3"></textarea>
+                            <div class="json-error" id="errWakeUp"></div>
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label>Утро</label>
+                                <textarea id="fieldMorning" rows="2"></textarea>
+                            </div>
+                            <div class="form-group">
+                                <label>День</label>
+                                <textarea id="fieldAfternoon" rows="2"></textarea>
+                            </div>
+                            <div class="form-group">
+                                <label>Вечер</label>
+                                <textarea id="fieldEvening" rows="2"></textarea>
+                            </div>
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label>Гигиена (через запятую)</label>
+                                <input type="text" id="fieldHygiene">
+                            </div>
+                            <div class="form-group">
+                                <label>Локация</label>
+                                <input type="text" id="fieldLocation">
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label>Прочее (misc)</label>
+                            <textarea id="fieldMisc" rows="2"></textarea>
+                        </div>
+                    </div>
+                    <div id="tab-structured" style="display:none;">
+                        <div class="form-group">
+                            <label>Игры (JSON-массив)</label>
+                            <textarea id="fieldGames" rows="3"></textarea>
+                            <div class="json-error" id="errGames"></div>
+                        </div>
+                        <div class="form-group">
+                            <label>Траты (JSON-массив)</label>
+                            <textarea id="fieldExpenses" rows="3"></textarea>
+                            <div class="json-error" id="errExpenses"></div>
+                        </div>
+                        <div class="form-group">
+                            <label>Здоровье (JSON-массив)</label>
+                            <textarea id="fieldHealth" rows="3"></textarea>
+                            <div class="json-error" id="errHealth"></div>
+                        </div>
+                        <div class="form-group">
+                            <label>Сны (JSON-массив)</label>
+                            <textarea id="fieldDreams" rows="3"></textarea>
+                            <div class="json-error" id="errDreams"></div>
+                        </div>
+                        <div class="form-group">
+                            <label>Факты для проверки (только чтение)</label>
+                            <textarea id="fieldFactsToCheck" rows="2" readonly style="background:#334155"></textarea>
+                            <p class="hint">Числа из транскрипта — проверьте вручную.</p>
+                        </div>
+                    </div>
+                    <div id="tab-audio" style="display:none;">
+                        <div class="form-group">
+                            <label>Оригинальная транскрипция (Whisper)</label>
+                            <textarea id="fieldOriginalTranscript" rows="6" readonly></textarea>
+                        </div>
+                        <div class="form-group">
+                            <label>Аудио-запись дня</label>
+                            <audio id="fieldAudio" class="audio-player" controls></audio>
+                            <p class="hint">Аудио загружается с сервера, если доступно.</p>
+                        </div>
+                        <div class="confidence-badge" id="lowConfFlag" style="display:none;">
+                            ⚠ Низкая уверенность Whisper
+                        </div>
+                    </div>
+                    <div class="form-actions">
+                        <button type="button" id="cancelBtn" class="btn btn-secondary">Отмена</button>
+                        <button type="submit" id="formSaveBtn" class="btn btn-primary">💾 Сохранить изменения</button>
+                    </div>
+                </form>
+                <div id="saveMessage" class="save-message" style="display: none;"></div>
+            </section>
+        </main>
+    </div>
+    <script src="app.js"></script>
+</body>
+</html>
