@@ -39,6 +39,27 @@ interface ApiService {
         @Body body: DayResponse
     ): Call<Void>
 
-    @DELETE("/days/{date}")
-    fun deleteDay(@Path("date") date: String): Call<Void>
+    @GET("/notes/{date}")
+    fun getNotes(@Path("date") date: String): Call<List<NoteResponse>>
+
+    @PUT("/notes/{date}")
+    fun updateNote(
+        @Path("date") date: String,
+        @Body body: NoteUpdateRequest
+    ): Call<Void>
 }
+
+data class NoteResponse(
+    val id: Int,
+    val logical_date: String,
+    val transcript: String,
+    val original_transcript: String?,
+    val user_corrected: Boolean,
+    val low_confidence: Boolean
+)
+
+data class NoteUpdateRequest(
+    val transcript: String,
+    val original_transcript: String?,
+    val user_corrected: Boolean
+)

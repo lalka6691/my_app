@@ -2,10 +2,12 @@ package com.example.myapplication.ui.navigation
 
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import androidx.navigation.navType
 import com.example.myapplication.ui.calendar.CalendarScreen
 import com.example.myapplication.ui.daycard.DayCardScreen
 import com.example.myapplication.ui.record.RecordScreen

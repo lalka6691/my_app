@@ -1,0 +1,104 @@
+// Типы данных, повторяющие контракт бэкенда VoiceLife (main.py)
+
+export type DayColor = 'green' | 'blue' | 'yellow' | 'red';
+
+export interface WakeUp {
+  time?: string | null;
+  sleep_quality?: string | null;
+  notes?: string | null;
+}
+
+export interface Game {
+  title: string;
+  status?: string | null;
+  with_whom?: string | null;
+  impression?: string | null;
+}
+
+export interface Expense {
+  item: string;
+  cost?: number | null;
+  note?: string | null;
+}
+
+export interface HealthItem {
+  topic: string;
+  details?: string | null;
+}
+
+export interface Dream {
+  text: string;
+  lucid?: boolean | null;
+  emotions?: string | null;
+}
+
+/** Элемент списка дней: GET /days возвращает только эти поля. */
+export interface DaySummary {
+  date: string;
+  day_color: DayColor | string;
+  micro_summary: string | null;
+  needs_review: boolean;
+  facts_to_check: string[];
+  dreams: Dream[];
+}
+
+/** Полная карточка дня: GET /days/{date}. */
+export interface DayDetail {
+  date: string;
+  day_color: DayColor | string;
+  micro_summary: string | null;
+  wake_up: WakeUp | null;
+  morning: string | null;
+  afternoon: string | null;
+  evening: string | null;
+  hygiene: string[];
+  location: string | null;
+  misc: string | null;
+  needs_review: boolean;
+  facts_to_check: string[];
+  dreams: Dream[];
+  games: Game[];
+  expenses: Expense[];
+  health: HealthItem[];
+}
+
+export interface DayAudio {
+  file_hash: string;
+  filename: string;
+  url: string;
+}
+
+export interface NoteItem {
+  id: number;
+  logical_date: string;
+  transcript: string;
+  original_transcript: string;
+  user_corrected: boolean;
+  low_confidence: boolean;
+}
+
+export interface UploadResult {
+  saved: { filename: string | null; saved_as: string }[];
+  count: number;
+  status?: string;
+  message?: string;
+}
+
+export interface ProcessResult {
+  processed: number;
+  days?: string[];
+  dreams?: number;
+  low_confidence?: number;
+  message?: string;
+}
+
+export type PendingStatus = 'QUEUED' | 'SENDING' | 'SENT' | 'ERROR';
+
+export interface PendingNote {
+  id: number;
+  file_path: string;
+  recorded_at: string; // ISO-строка локального времени
+  file_name: string;
+  status: PendingStatus;
+  error: string | null;
+}

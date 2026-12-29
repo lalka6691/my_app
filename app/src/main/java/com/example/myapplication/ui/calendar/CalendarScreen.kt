@@ -1,32 +1,60 @@
 package com.example.myapplication.ui.calendar
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Icons
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.myapplication.R
+import com.example.myapplication.data.repository.AppRepository
+import com.example.myapplication.data.room.entities.DayEntity
+import com.example.myapplication.data.room.entities.IncidentEntity
+import com.example.myapplication.di.AppModule
 import com.example.myapplication.ui.theme.colorFromDayColor
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CalendarScreen(
     onDayClick: (String) -> Unit,
     onWeeklyClick: () -> Unit,
     onSearchClick: () -> Unit,
     onBack: () -> Unit,
-    selectedDate: String? = null
+    selectedDate: String? = null,
+    repository: AppRepository = AppModule.repository
 ) {
+    val scope = rememberCoroutineScope()
+    var allIncidents by remember { mutableStateOf<List<IncidentEntity>>(emptyList()) }
+    var allDays by remember { mutableStateOf<List<DayEntity>>(emptyList()) }
+
+    LaunchedEffect(Unit) {
+        scope.launch {
+            allIncidents = repository.getAllIncidents()
+            allDays = repository.getAllDays()
+        }
+    }
+
     val today = LocalDate.now()
     val monthStart = today.withDayOfMonth(1)
     val monthEnd = today.withDayOfMonth(today.lengthOfMonth())
@@ -84,7 +112,9 @@ fun CalendarScreen(
                                 date = dateStr,
                                 isToday = isToday,
                                 isSelected = selectedDate == dateStr,
-                                onClick = { onDayClick(dateStr) }
+                                onClick = { onDayClick(dateStr) },
+                                hasIncident = allIncidents.any { it.logicalDate == dateStr && !it.isResolved },
+                                dayColorString = allDays.firstOrNull { it.logicalDate == dateStr }?.dayColor
                             )
                         }
                     }
@@ -105,10 +135,11 @@ fun CalendarScreen(
 private fun DayCell(
     day: Int,
     date: String,
-    dayColorString: String? = null,
     isToday: Boolean,
     isSelected: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    hasIncident: Boolean = false,
+    dayColorString: String? = null
 ) {
     val dayColor = colorFromDayColor(dayColorString)
     Box(
@@ -136,9 +167,26 @@ private fun DayCell(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            Box(
-                modifier = Modifier.size(6.dp).background(dayColor, shape = CircleShape)
-            )
+            if (hasIncident) {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .background(Color.Red, shape = CircleShape)
+                        .align(Alignment.BottomEnd),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Warning,
+                        contentDescription = stringResource(R.string.incident_label),
+                        tint = Color.White,
+                        modifier = Modifier.size(6.dp)
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier.size(6.dp).background(dayColor, shape = CircleShape)
+                )
+            }
         }
     }
 }

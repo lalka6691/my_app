@@ -1,6 +1,7 @@
 package com.example.myapplication.data.network
 
 import android.content.Context
+import okhttp3.MediaType
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
@@ -22,7 +23,7 @@ object ApiClient {
             .baseUrl(BASE_URL)
             .client(client)
             .addConverterFactory(ScalarsConverterFactory.create())
-            .addConverterFactory(Json.asConverterFactory(Json { prettyPrint = true }))
+            .addConverterFactory(@Suppress("DEPRECATION") Json.asConverterFactory(MediaType.Companion.parse("application/json")!!))
             .build()
             .create(ApiService::class.java)
     }

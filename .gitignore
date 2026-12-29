@@ -13,3 +13,22 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# --- Секреты и локальные данные (не коммитить) ---
+API
+voicelife/.env
+voicelife/output/*.db
+voicelife/output/*.xlsx
+voicelife/__pycache__/
+voicelife/.venv/
+voicelife/inbox/*
+voicelife/archive/
+voicelife/server.out
+voicelife/server.err
+
+# --- Node / Expo ---
+voicelife-mobile/node_modules/
+voicelife-mobile/.expo/
+voicelife-mobile/dist/
+voicelife-mobile/web-build/
+voicelife-mobile/*.log

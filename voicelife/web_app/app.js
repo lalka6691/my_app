@@ -1,9 +1,97 @@
 ﻿const API_BASE = window.location.origin || '';
+
+// --- Тема ---
+const themeToggle = document.getElementById('themeToggle');
+const htmlEl = document.documentElement;
+
+function applyTheme(theme) {
+    if (theme === 'light') {
+        htmlEl.setAttribute('data-theme', 'light');
+        themeToggle.textContent = '☀️ Тема';
+    } else {
+        htmlEl.removeAttribute('data-theme');
+        themeToggle.textContent = '🌙 Тема';
+    }
+}
+
+const savedTheme = localStorage.getItem('voicelife-theme') || 'dark';
+applyTheme(savedTheme);
+
+themeToggle.addEventListener('click', () => {
+    const isLight = htmlEl.hasAttribute('data-theme');
+    const next = isLight ? 'dark' : 'light';
+    localStorage.setItem('voicelife-theme', next);
+    applyTheme(next);
+});
+
+// --- Тосты ---
+const toastContainer = document.createElement('div');
+toastContainer.style.position = 'fixed';
+toastContainer.style.bottom = '24px';
+toastContainer.style.right = '24px';
+toastContainer.style.zIndex = '1000';
+toastContainer.style.display = 'flex';
+toastContainer.style.flexDirection = 'column';
+toastContainer.style.gap = '8px';
+document.body.appendChild(toastContainer);
+
+function showToast(text, type = 'info') {
+    const toast = document.createElement('div');
+    toast.textContent = text;
+    toast.style.padding = '12px 16px';
+    toast.style.borderRadius = '8px';
+    toast.style.color = '#fff';
+    toast.style.fontSize = '14px';
+    toast.style.fontWeight = '600';
+    toast.style.boxShadow = '0 4px 12px rgba(0,0,0,0.3)';
+    toast.style.minWidth = '260px';
+    toast.style.transform = 'translateY(20px)';
+    toast.style.opacity = '0';
+    toast.style.transition = 'all 0.3s ease';
+
+    if (type === 'success') toast.style.background = 'var(--success, #22c55e)';
+    else if (type === 'error') toast.style.background = 'var(--danger, #ef4444)';
+    else toast.style.background = 'var(--accent, #38bdf8)';
+
+    toastContainer.appendChild(toast);
+
+    requestAnimationFrame(() => {
+        toast.style.transform = 'translateY(0)';
+        toast.style.opacity = '1';
+    });
+
+    setTimeout(() => {
+        toast.style.transform = 'translateY(20px)';
+        toast.style.opacity = '0';
+        setTimeout(() => toast.remove(), 300);
+    }, 3000);
+}
 let daysList = [];
 let currentDay = null;
 let filteredDays = [];
 const statusDot = document.getElementById('statusDot') || document.querySelector('.status-dot');
 const statusText = document.getElementById('statusText');
+
+// --- Календарь ---
+const WEEKDAYS_RU = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+let currentView = 'list';
+let calYear = new Date().getFullYear();
+let calMonth = new Date().getMonth();
+
+function daysInMonth(year, month) {
+    return new Date(year, month + 1, 0).getDate();
+}
+
+function firstDayOfMonth(year, month) {
+    const d = new Date(year, month, 1);
+    return (d.getDay() + 6) % 7;
+}
+
+function formatDateISO(y, m, d) {
+    const mm = String(m + 1).padStart(2, '0');
+    const dd = String(d).padStart(2, '0');
+    return `${y}-${mm}-${dd}`;
+}
 const daysGrid = document.getElementById('daysGrid');
 const daysCount = document.getElementById('daysCount');
 const emptyState = document.getElementById('emptyState');
@@ -38,9 +126,8 @@ async function loadDays() {
     } catch (e) { daysGrid.innerHTML = '<div class="empty-state"><p>Ошибка загрузки дней.</p></div>'; }
 }
 
-function renderDays(days) {
+function renderDaysList(days) {
     daysGrid.innerHTML = '';
-    daysCount.textContent = days.length + ' дней';
     if (days.length === 0) { emptyState.style.display = 'block'; return; }
     emptyState.style.display = 'none';
     days.forEach(day => {
@@ -51,6 +138,89 @@ function renderDays(days) {
         card.onclick = () => openDayEditor(day);
         daysGrid.appendChild(card);
     });
+}
+
+function getDaysForMonth(days, year, month) {
+    const start = formatDateISO(year, month, 1);
+    const end = formatDateISO(year, month, daysInMonth(year, month));
+    return days.filter(d => d.date >= start && d.date <= end);
+}
+
+function renderCalendar(days) {
+    const grid = document.getElementById('calGrid');
+    const monthYear = document.getElementById('calMonthYear');
+    const weekdaysEl = document.getElementById('calWeekdays');
+    const emptyState = document.getElementById('calEmptyState');
+
+    const monthNames = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
+        'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
+    monthYear.textContent = `${monthNames[calMonth]} ${calYear}`;
+
+    weekdaysEl.innerHTML = WEEKDAYS_RU.map(w => `<div>${w}</div>`).join('');
+
+    const daysInMo = daysInMonth(calYear, calMonth);
+    const startOffset = firstDayOfMonth(calYear, calMonth);
+    const today = new Date();
+    const isToday = (y, m, d) => y === today.getFullYear() && m === today.getMonth() && d === today.getDate();
+
+    const monthDays = getDaysForMonth(days, calYear, calMonth);
+    const dayMap = {};
+    monthDays.forEach(d => { dayMap[d.date] = d; });
+
+    grid.innerHTML = '';
+
+    for (let i = 0; i < startOffset; i++) {
+        const cell = document.createElement('div');
+        cell.className = 'cal-day empty';
+        grid.appendChild(cell);
+    }
+
+    for (let d = 1; d <= daysInMo; d++) {
+        const cell = document.createElement('div');
+        cell.className = 'cal-day';
+        if (isToday(calYear, calMonth, d)) cell.classList.add('today');
+
+        const dateStr = formatDateISO(calYear, calMonth, d);
+        const day = dayMap[dateStr];
+
+        cell.innerHTML = `<div class="cal-day-num">${d}</div>`;
+
+        if (day) {
+            cell.classList.add('has-day');
+            if (day.needs_review) cell.classList.add('needs-review');
+            const dot = document.createElement('div');
+            dot.className = 'cal-day-dot' + (day.needs_review ? ' needs-review' : '');
+            cell.appendChild(dot);
+            const summary = document.createElement('div');
+            summary.className = 'cal-day-summary';
+            summary.textContent = day.micro_summary || '';
+            cell.appendChild(summary);
+            cell.onclick = () => openDayEditor(day);
+        } else {
+            cell.onclick = null;
+        }
+
+        grid.appendChild(cell);
+    }
+
+    const totalCells = startOffset + daysInMo;
+    const trailing = (7 - (totalCells % 7)) % 7;
+    for (let i = 0; i < trailing; i++) {
+        const cell = document.createElement('div');
+        cell.className = 'cal-day empty';
+        grid.appendChild(cell);
+    }
+
+    emptyState.style.display = monthDays.length === 0 ? 'block' : 'none';
+}
+
+function renderDays(days) {
+    if (currentView === 'calendar') {
+        renderCalendar(days);
+    } else {
+        renderDaysList(days);
+    }
+    daysCount.textContent = days.length + ' дней';
 }
 
 function getDayColor(color) { return { green:'#22c55e',blue:'#38bdf8',yellow:'#fde047',red:'#f87171' }[color] || '#38bdf8'; }
@@ -69,12 +239,58 @@ async function openDayEditor(day) {
         if (!res.ok) throw new Error('Failed');
         currentDay = await res.json();
         populateForm(currentDay);
+        await loadDayAudio(day.date);
         daysListSection.style.display = 'none';
         dayEditorSection.style.display = 'block';
         document.getElementById('editorTitle').textContent = 'Редактирование: ' + currentDay.date;
         saveMessage.style.display = 'none';
         showTab('main');
-    } catch (e) { alert('Не удалось загрузить день'); }
+    } catch (e) { showToast('Не удалось загрузить день', 'error'); }
+}
+
+async function loadDayAudio(date) {
+    try {
+        const res = await fetch(API_BASE + '/days/' + date + '/audio');
+        if (!res.ok) return;
+        const data = await res.json();
+        const audioList = data.audio || [];
+        const audioEl = document.getElementById('fieldAudio');
+        const tabAudio = document.getElementById('tab-audio');
+
+        // Показываем/скрываем вкладку Аудио в зависимости от наличия файлов
+        if (tabAudio) {
+            tabAudio.style.display = audioList.length > 0 ? 'block' : 'none';
+        }
+
+        if (audioList.length === 0) {
+            if (audioEl) audioEl.src = '';
+            return;
+        }
+
+        // Собираем HTML со всеми аудио-файлами дня
+        let html = '<div style="margin-bottom:12px;">';
+        audioList.forEach((a, i) => {
+            html += `
+              <div style="margin-bottom:8px;">
+                <div style="font-size:12px;color:var(--text-muted, #94a3b8);margin-bottom:4px;">${a.filename || 'Аудио ' + (i+1)}</div>
+                <audio controls src="${a.url}" style="width:100%;"></audio>
+              </div>
+            `;
+        });
+        html += '</div>';
+
+        // Вставляем в контейнер аудио (ищем существующий или создаём)
+        let audioContainer = document.getElementById('audioContainer');
+        if (!audioContainer) {
+            audioContainer = document.createElement('div');
+            audioContainer.id = 'audioContainer';
+            const tabAudioEl = document.getElementById('tab-audio');
+            if (tabAudioEl) tabAudioEl.appendChild(audioContainer);
+        }
+        audioContainer.innerHTML = html;
+    } catch (e) {
+        // тихо игнорируем ошибки загрузки аудио
+    }
 }
 
 function populateForm(day) {
@@ -122,7 +338,7 @@ function validateJSON(fieldId, errorId) {
 dayForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!validateJSON('fieldWakeUp','errWakeUp') || !validateJSON('fieldGames','errGames') || !validateJSON('fieldExpenses','errExpenses') || !validateJSON('fieldHealth','errHealth') || !validateJSON('fieldDreams','errDreams')) {
-        alert('Исправьте ошибки в JSON полях');
+        showToast('Исправьте ошибки в JSON полях', 'error');
         return;
     }
     const btn = document.getElementById('formSaveBtn');
@@ -178,5 +394,65 @@ document.getElementById('backToListBtn').onclick = backToList;
 document.getElementById('cancelBtn').onclick = backToList;
 document.getElementById('refreshBtn').onclick = checkServer;
 document.getElementById('exportBtn').onclick = () => { window.open(API_BASE + '/export/excel', '_blank'); };
+
+// Переключатель вида
+document.getElementById('viewListBtn').addEventListener('click', () => {
+    currentView = 'list';
+    document.getElementById('viewListBtn').classList.add('active');
+    document.getElementById('viewCalendarBtn').classList.remove('active');
+    document.getElementById('daysListSection').style.display = 'block';
+    document.getElementById('calendarSection').style.display = 'none';
+    renderDays(filteredDays);
+});
+
+document.getElementById('viewCalendarBtn').addEventListener('click', () => {
+    currentView = 'calendar';
+    document.getElementById('viewCalendarBtn').classList.add('active');
+    document.getElementById('viewListBtn').classList.remove('active');
+    document.getElementById('daysListSection').style.display = 'none';
+    document.getElementById('calendarSection').style.display = 'block';
+    renderDays(filteredDays);
+});
+
+// Календарь: навигация по месяцам
+document.getElementById('calPrevMonth').addEventListener('click', () => {
+    calMonth--;
+    if (calMonth < 0) { calMonth = 11; calYear--; }
+    renderDays(filteredDays);
+});
+
+document.getElementById('calNextMonth').addEventListener('click', () => {
+    calMonth++;
+    if (calMonth > 11) { calMonth = 0; calYear++; }
+    renderDays(filteredDays);
+});
+
+document.getElementById('calTodayBtn').addEventListener('click', () => {
+    const now = new Date();
+    calYear = now.getFullYear();
+    calMonth = now.getMonth();
+    renderDays(filteredDays);
+});
+
+// Кнопка обработки inbox
+document.getElementById('processBtn').addEventListener('click', async () => {
+    if (!confirm('Запустить обработку всех файлов из inbox/? Это может занять время.')) return;
+    const btn = document.getElementById('processBtn');
+    const orig = btn.textContent;
+    btn.textContent = 'Обработка...';
+    btn.disabled = true;
+    try {
+        const res = await fetch(API_BASE + '/process', { method: 'POST' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const result = await res.json();
+        showToast(result.message || 'Обработка завершена', 'success');
+        await loadDays();
+    } catch (e) {
+        showToast('Ошибка обработки: ' + e.message, 'error');
+    } finally {
+        btn.textContent = orig;
+        btn.disabled = false;
+    }
+});
 
 checkServer();

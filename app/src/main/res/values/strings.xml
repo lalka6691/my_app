@@ -48,6 +48,14 @@
     <string name="export_excel_button">Экспорт в Excel</string>
     <string name="entries_count_label">Записей за неделю</string>
 
+    <!-- Incident screen -->
+    <string name="incident_label">Инцидент</string>
+    <string name="incident_detected">Обнаружено слово «инцидент» в записи</string>
+    <string name="mark_as_incident">Пометить как инцидент</string>
+    <string name="incidents_section">Инциденты</string>
+    <string name="no_incidents">Инцидентов нет</string>
+    <string name="incident_resolved">Решён</string>
+
     <!-- Common -->
     <string name="ok">ОК</string>
     <string name="cancel">Отмена</string>

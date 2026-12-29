@@ -38,16 +38,19 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
 
 @Composable
 fun RecordScreen(
     onCalendarClick: () -> Unit,
     onDayCardClick: (String) -> Unit,
-    repository: AppRepository = AppModule.repository
+    repository: AppRepository
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val repository: AppRepository = AppModule.repository
     val api: ApiService = ApiClient.create(context)
+
     var permissionGranted by remember { mutableStateOf(false) }
     val requestPermissionLauncher = rememberLauncherForActivityResult(
         RequestPermission(Manifest.permission.RECORD_AUDIO)
@@ -57,6 +60,7 @@ fun RecordScreen(
     var recordingStartTime by remember { mutableStateOf(0L) }
     var elapsedMillis by remember { mutableStateOf(0L) }
     var pendingNotes by remember { mutableStateOf<List<PendingNoteEntity>>(emptyList()) }
+    var isUploading by remember { mutableStateOf(false) }
 
     fun statusIcon(status: String) = when (status) {
         "QUEUED" -> "🕒"; "SENDING" -> "📤"; "SENT" -> "✅"; "ERROR" -> "❌"; "SYNCED" -> "🔄"; else -> "❓"
@@ -90,6 +94,7 @@ fun RecordScreen(
                 status = "QUEUED",
                 createdAt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.getDefault()).format(Date())
             ))
+            pendingNotes = repository.getAllPendingNotes()
         }
     }
 
@@ -99,13 +104,16 @@ fun RecordScreen(
     }
 
     fun sendAll() = scope.launch {
+        isUploading = true
         val queued = repository.getQueuedPendingNotes()
         for (note in queued) {
             repository.updatePendingNoteStatus(note.id, "SENDING")
+            pendingNotes = repository.getAllPendingNotes()
             try {
                 val file = File(note.filePath)
                 if (!file.exists()) {
                     repository.markPendingNoteError(note.id, "File not found")
+                    pendingNotes = repository.getAllPendingNotes()
                     continue
                 }
                 val requestFile = file.asRequestBody("audio/m4a".toMediaType())
@@ -115,7 +123,6 @@ fun RecordScreen(
                 if (response.isSuccessful) {
                     val body = response.body()
                     repository.markPendingNoteSent(note.id, body?.message ?: "", body?.day?.toString() ?: "")
-                    // Save day to local DB if server returned one
                     response.body()?.day?.let { day ->
                         repository.upsertDay(com.example.myapplication.data.room.entities.DayEntity(
                             logicalDate = day.date,
@@ -142,12 +149,14 @@ fun RecordScreen(
             } catch (e: Exception) {
                 repository.markPendingNoteError(note.id, e.message ?: "Unknown error")
             }
+            pendingNotes = repository.getAllPendingNotes()
         }
-        // Refresh pending notes list after upload
-        pendingNotes = repository.getAllPendingNotes()
+        isUploading = false
     }
 
-    LaunchedEffect(Unit) { scope.launch { pendingNotes = repository.getAllPendingNotes() } }
+    LaunchedEffect(Unit) {
+        scope.launch { pendingNotes = repository.getAllPendingNotes() }
+    }
 
     Column(
         modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -161,7 +170,7 @@ fun RecordScreen(
             contentAlignment = Alignment.Center
         ) {
             Icon(Icons.Default.Mic, contentDescription = null, Modifier.size(32.dp), tint = Color.White)
-            Text(if (isRecording) stringResource(R.string.stop_button) else stringResource(R.string.record_button),
+            Text(if (isRecording) "Стоп" else "Записать",
                 Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
         }
         if (isRecording) {
@@ -170,7 +179,7 @@ fun RecordScreen(
         Text(if (isRecording) "Запись в процессе…" else "Готово к записи",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Divider()
-        Text(stringResource(R.string.queue_title), style = MaterialTheme.typography.titleMedium,
+        Text("Очередь на отправку", style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface)
         LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 4.dp)) {
             items(items = pendingNotes, key = { it.id }) { note ->
@@ -185,17 +194,17 @@ fun RecordScreen(
             }
         }
         if (pendingNotes.isEmpty()) {
-            Text(stringResource(R.string.no_pending_notes), style = MaterialTheme.typography.bodyMedium,
+            Text("Нет неотправленных записей", style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Button(onClick = { sendAll() },
-            enabled = pendingNotes.any { it.status == "QUEUED" || it.status == "ERROR" },
+            enabled = pendingNotes.any { it.status == "QUEUED" || it.status == "ERROR" } && !isUploading,
             modifier = Modifier.align(Alignment.CenterHorizontally)) {
-            Text(stringResource(R.string.send_all_button))
+            Text(if (isUploading) "Отправка…" else "Отправить все")
         }
         Spacer(modifier = Modifier.height(8.dp))
         Button(onClick = onCalendarClick, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-            Text(stringResource(R.string.calendar_title))
+            Text("Календарь")
         }
     }
 }

@@ -5,6 +5,7 @@ import json
 import hashlib
 import shutil
 import re
+import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -37,7 +38,7 @@ WHISPER_MODEL_LARGE = os.getenv("WHISPER_MODEL_LARGE", "large-v3")
 WHISPER_MODEL_TURBO = os.getenv("WHISPER_MODEL_TURBO", "large-v3-turbo")
 WHISPER_DEVICE = os.getenv("WHISPER_DEVICE", "cuda")
 WHISPER_COMPUTE = os.getenv("WHISPER_COMPUTE_TYPE", "float16")
-OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen3:8b")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen3:14b")
 USE_VAD = os.getenv("USE_VAD", "false").lower() == "true"
 STT_CONFIDENCE_THRESHOLD = float(os.getenv("STT_CONFIDENCE_THRESHOLD", "-1.0"))
 DREAM_CUTOFF_HOUR = int(os.getenv("DREAM_CUTOFF_HOUR", "12"))
@@ -51,8 +52,56 @@ def file_hash(path: Path) -> str:
     return h.hexdigest()
 
 
+def _parse_date_from_filename(name: str) -> datetime | None:
+    """Пытается извлечь дату и время из имени файла.
+
+    Поддерживаемые паттерны:
+      2026-12-13_08-30.mp3
+      2026-12-13 08-30.m4a
+      20261213_083000.mp3
+      voice_2026-12-13_08-30.mp3
+      2026-12-13.mp3 (только дата, время 00:00)
+    """
+    patterns = [
+        # YYYY-MM-DD_HH-MM or YYYY-MM-DD HH-MM
+        (r"(\d{4})-(\d{2})-(\d{2})[_\s](\d{2})-(\d{2})", "%Y-%m-%d %H-%M"),
+        # YYYYMMDD_HHMMSS
+        (r"(\d{4})(\d{2})(\d{2})[_\s](\d{2})(\d{2})(\d{2})", "%Y%m%d %H%M%S"),
+        # YYYY-MM-DD (только дата)
+        (r"(\d{4})-(\d{2})-(\d{2})(?![\d])", "%Y-%m-%d"),
+    ]
+    for pattern, fmt in patterns:
+        m = re.search(pattern, name)
+        if m:
+            try:
+                groups = m.groups()
+                if len(groups) == 5:
+                    # YYYY-MM-DD HH-MM -> %Y-%m-%d %H-%M
+                    dt_str = f"{groups[0]}-{groups[1]}-{groups[2]} {groups[3]}-{groups[4]}"
+                elif len(groups) == 6:
+                    # YYYYMMDD HHMMSS -> %Y%m%d %H%M%S
+                    dt_str = f"{groups[0]}{groups[1]}{groups[2]} {groups[3]}{groups[4]}{groups[5]}"
+                elif len(groups) == 3:
+                    # YYYY-MM-DD -> %Y-%m-%d
+                    dt_str = f"{groups[0]}-{groups[1]}-{groups[2]}"
+                else:
+                    continue
+                return datetime.strptime(dt_str, fmt)
+            except ValueError:
+                continue
+    return None
+
+
 def recorded_at_from_file(path: Path) -> datetime:
-    """Берём время модификации файла. В Спринте 1 телефон передаст точное время записи."""
+    """Время записи аудио.
+
+    Сначала пытаемся распарсить дату из имени файла (критично, когда
+    голосовые копируются с телефона пачкой — mtime тогда будет датой
+    копирования, а не записи). Фоллбэк — st_mtime файла.
+    """
+    parsed = _parse_date_from_filename(path.name)
+    if parsed is not None:
+        return parsed
     return datetime.fromtimestamp(path.stat().st_mtime)
 
 
@@ -312,6 +361,7 @@ def main():
                 no_speech_prob=n.get("no_speech_prob"),
                 low_confidence=n.get("low_confidence", False),
                 is_dream=n.get("is_dream", False),
+                filename=n["path"].name,
             )
             if n.get("is_dream"):
                 total_dreams += 1

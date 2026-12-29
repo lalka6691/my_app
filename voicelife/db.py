@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS processed_files (
 CREATE TABLE IF NOT EXISTS notes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   file_hash TEXT,
+  filename TEXT,
   recorded_at TEXT,
   logical_date TEXT,
   transcript TEXT,
@@ -73,6 +74,14 @@ CREATE VIRTUAL TABLE IF NOT EXISTS days_fts USING fts5(
 '''
 
 
+def fts_enabled(conn) -> bool:
+    '''True, если таблица days_fts реально создана (FTS5 доступен).'''
+    cur = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='days_fts'"
+    )
+    return cur.fetchone() is not None
+
+
 def migrate_db(conn):
     '''Добавляет новые колонки в существующие таблицы (обратно совместимо).'''
     # notes: новые колонки
@@ -80,6 +89,7 @@ def migrate_db(conn):
         ('original_transcript', 'TEXT'),
         ('user_corrected', 'INTEGER DEFAULT 0'),
         ('low_confidence', 'INTEGER DEFAULT 0'),
+        ('filename', 'TEXT'),
     ]:
         col_name, col_type = col_def
         try:
@@ -97,3 +107,98 @@ def init_db():
     migrate_db(conn)
     conn.commit()
     return conn
+
+
+def is_processed(conn, file_hash: str) -> bool:
+    cur = conn.execute(
+        "SELECT 1 FROM processed_files WHERE file_hash=?", (file_hash,)
+    )
+    return cur.fetchone() is not None
+
+
+def save_note(
+    conn,
+    file_hash: str,
+    recorded_at: str,
+    logical_date: str,
+    transcript: str,
+    avg_logprob: float | None = None,
+    no_speech_prob: float | None = None,
+    low_confidence: bool = False,
+    is_dream: bool = False,
+    original_transcript: str | None = None,
+    user_corrected: bool = False,
+    filename: str | None = None,
+):
+    conn.execute(
+        """INSERT INTO notes
+           (file_hash, filename, recorded_at, logical_date, transcript,
+            original_transcript, user_corrected, low_confidence, is_dream)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            file_hash,
+            filename,
+            recorded_at,
+            logical_date,
+            transcript,
+            original_transcript or transcript,
+            int(user_corrected),
+            int(low_confidence),
+            int(is_dream),
+        ),
+    )
+    conn.commit()
+
+
+def upsert_day(conn, day_json: dict):
+    conn.execute(
+        """INSERT INTO days
+           (logical_date, day_color, micro_summary, keywords, wake_up,
+            morning, afternoon, evening, hygiene, location, misc,
+            raw_json, updated_at, needs_review, facts_to_check, dreams)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(logical_date) DO UPDATE SET
+            day_color=excluded.day_color,
+            micro_summary=excluded.micro_summary,
+            keywords=excluded.keywords,
+            wake_up=excluded.wake_up,
+            morning=excluded.morning,
+            afternoon=excluded.afternoon,
+            evening=excluded.evening,
+            hygiene=excluded.hygiene,
+            location=excluded.location,
+            misc=excluded.misc,
+            raw_json=excluded.raw_json,
+            updated_at=excluded.updated_at,
+            needs_review=excluded.needs_review,
+            facts_to_check=excluded.facts_to_check,
+            dreams=excluded.dreams""",
+        (
+            day_json.get("date"),
+            day_json.get("day_color"),
+            day_json.get("micro_summary"),
+            json.dumps(day_json.get("keywords", []), ensure_ascii=False),
+            json.dumps(day_json.get("wake_up"), ensure_ascii=False),
+            day_json.get("morning"),
+            day_json.get("afternoon"),
+            day_json.get("evening"),
+            json.dumps(day_json.get("hygiene", []), ensure_ascii=False),
+            day_json.get("location"),
+            day_json.get("misc"),
+            json.dumps(day_json, ensure_ascii=False),
+            day_json.get("updated_at", ""),
+            int(day_json.get("needs_review", False)),
+            json.dumps(day_json.get("facts_to_check", []), ensure_ascii=False),
+            json.dumps(day_json.get("dreams", []), ensure_ascii=False),
+        ),
+    )
+    conn.commit()
+
+
+def mark_processed(conn, file_hash: str, logical_date: str, processed_at: str):
+    conn.execute(
+        "INSERT OR IGNORE INTO processed_files (file_hash, logical_date, processed_at) VALUES (?, ?, ?)",
+        (file_hash, logical_date, processed_at),
+    )
+    conn.commit()
+

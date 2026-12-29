@@ -14,15 +14,18 @@ VoiceLife — FastAPI сервер (Спринт 1).
 import os
 import json
 import shutil
+import hashlib
 from datetime import datetime
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import FastAPI, UploadFile, File, HTTPException, Form
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 import uvicorn
+
+from pydantic import ValidationError
 
 from dotenv import load_dotenv
 load_dotenv()
@@ -43,6 +46,7 @@ app.add_middleware(
 INBOX = Path("inbox")
 ARCHIVE = Path("archive")
 OUTPUT = Path("output")
+_AUDIO_PATH_CACHE: dict[str, Path] = {}
 
 
 def _ensure_dirs():
@@ -51,9 +55,28 @@ def _ensure_dirs():
     OUTPUT.mkdir(exist_ok=True)
 
 
-def _save_upload(file: UploadFile) -> Path:
+def _save_upload(file: UploadFile, recorded_at: Optional[str] = None) -> Path:
+    """Сохраняет загруженный файл в inbox/.
+
+    Если клиент передал recorded_at (ISO или 'YYYY-MM-DD HH:MM'), дата
+    встраивается в имя файла, чтобы пайплайн использовал её как время записи.
+    Иначе используется исходное имя (дата в имени, например voice_YYYYMMDD_HHMMSS.m4a,
+    распознаётся автоматически).
+    """
     _ensure_dirs()
-    dest = INBOX / file.filename
+    safe_name = Path(file.filename or "upload.bin").name
+    if recorded_at:
+        dt = None
+        for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+            try:
+                dt = datetime.strptime(recorded_at[:19], fmt)
+                break
+            except ValueError:
+                continue
+        if dt is not None:
+            ext = Path(safe_name).suffix.lower() or ".m4a"
+            safe_name = f"voice_{dt.strftime('%Y%m%d_%H%M%S')}{ext}"
+    dest = INBOX / safe_name
     with open(dest, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
     return dest
@@ -84,6 +107,7 @@ def _run_pipeline() -> dict:
                     no_speech_prob=n.get("no_speech_prob"),
                     low_confidence=n.get("low_confidence", False),
                     is_dream=n.get("is_dream", False),
+                    filename=n["path"].name,
                 )
                 if n.get("is_dream"):
                     total_dreams += 1
@@ -130,16 +154,34 @@ async def health():
 
 
 @app.post("/upload")
-async def upload(files: List[UploadFile] = File(...)):
+async def upload(
+    files: Optional[List[UploadFile]] = File(None),
+    file: Optional[UploadFile] = File(None),
+    recorded_at: Optional[str] = Form(None),
+):
+    """Принимает аудиофайлы в inbox/.
+
+    Поддерживает два формата multipart:
+      - files: список файлов (веб-интерфейс)
+      - file: один файл (мобильный клиент) + опциональный recorded_at
+    """
     _ensure_dirs()
+    uploads: List[UploadFile] = []
+    if files:
+        uploads.extend(files)
+    if file is not None:
+        uploads.append(file)
+    if not uploads:
+        raise HTTPException(status_code=400, detail="Файл не передан")
+
     saved = []
-    for file in files:
-        ext = Path(file.filename).suffix.lower()
+    for up in uploads:
+        ext = Path(up.filename or "").suffix.lower()
         if ext not in {".m4a", ".mp3", ".wav", ".ogg", ".opus", ".aac"}:
-            raise HTTPException(status_code=400, detail=f"Неподдерживаемый формат: {file.filename}")
-        dest = _save_upload(file)
-        saved.append({"filename": file.filename, "saved_as": str(dest)})
-    return {"saved": saved, "count": len(saved)}
+            raise HTTPException(status_code=400, detail=f"Неподдерживаемый формат: {up.filename}")
+        dest = _save_upload(up, recorded_at=recorded_at)
+        saved.append({"filename": up.filename, "saved_as": str(dest)})
+    return {"saved": saved, "count": len(saved), "status": "ok", "message": "Файлы загружены"}
 
 
 @app.post("/process")
@@ -166,6 +208,58 @@ async def get_days():
                 "dreams": json.loads(row[5]) if row[5] else [],
             })
         return {"days": days, "count": len(days)}
+    finally:
+        conn.close()
+
+
+def _find_audio_file(file_hash: str) -> Path | None:
+    """Ищет аудиофайл по хешу в inbox/ и archive/ (с кешированием)."""
+    cached = _AUDIO_PATH_CACHE.get(file_hash)
+    if cached is not None and cached.exists():
+        return cached
+    for root in [INBOX, ARCHIVE]:
+        if not root.exists():
+            continue
+        for f in root.rglob("*"):
+            if f.is_file() and f.suffix.lower() in {".m4a", ".mp3", ".wav", ".ogg", ".opus", ".aac"}:
+                try:
+                    if process_folder.file_hash(f) == file_hash:
+                        _AUDIO_PATH_CACHE[file_hash] = f
+                        return f
+                except Exception:
+                    continue
+    return None
+
+
+@app.get("/audio/{file_hash}")
+async def get_audio(file_hash: str):
+    """Отдаёт аудиофайл по его SHA-256 хешу."""
+    audio_path = _find_audio_file(file_hash)
+    if not audio_path or not audio_path.exists():
+        raise HTTPException(status_code=404, detail="Аудиофайл не найден")
+    return FileResponse(audio_path, media_type="audio/mp4")
+
+
+@app.get("/days/{date}/audio")
+async def get_day_audio(date: str):
+    """Возвращает список аудиофайлов для дня."""
+    conn = db.init_db()
+    try:
+        cur = conn.execute(
+            "SELECT file_hash, filename FROM notes WHERE logical_date=? ORDER BY id",
+            (date,),
+        )
+        rows = cur.fetchall()
+        audio = []
+        for file_hash, filename in rows:
+            audio_path = _find_audio_file(file_hash)
+            if audio_path and audio_path.exists():
+                audio.append({
+                    "file_hash": file_hash,
+                    "filename": filename or audio_path.name,
+                    "url": f"/audio/{file_hash}",
+                })
+        return {"audio": audio}
     finally:
         conn.close()
 
@@ -216,6 +310,89 @@ async def get_day(logical_date: str):
                 {"topic": h[0], "details": h[1]} for h in health_rows
             ],
         }
+    finally:
+        conn.close()
+
+
+@app.put("/days/{logical_date}")
+async def update_day(logical_date: str, request: dict):
+    """Сохраняет ручную правку дня из веб-интерфейса / мобильного клиента.
+
+    Перезаписывает содержимое days (и связанные games/expenses/health),
+    если эти списки переданы в запросе.
+    """
+    conn = db.init_db()
+    try:
+        cur = conn.execute("SELECT raw_json FROM days WHERE logical_date=?", (logical_date,))
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail=f"День {logical_date} не найден")
+
+        existing = json.loads(row[0]) if row[0] else {}
+        merged = dict(existing)
+        for key in (
+            "day_color", "micro_summary", "wake_up", "morning", "afternoon", "evening",
+            "hygiene", "location", "games", "expenses", "health", "misc",
+            "needs_review", "facts_to_check", "dreams", "keywords",
+        ):
+            if key in request:
+                merged[key] = request[key]
+        merged["date"] = logical_date
+        merged["updated_at"] = datetime.now().isoformat()
+
+        # Сохраняем только валидные поля через ту же схему, что и пайплайн
+        DaySchema = process_folder.DaySchema
+        try:
+            validated = DaySchema(
+                date=merged.get("date", logical_date),
+                day_color=merged.get("day_color") or "blue",
+                micro_summary=merged.get("micro_summary") or "",
+                keywords=merged.get("keywords") or [],
+                wake_up=merged.get("wake_up") or {},
+                morning=merged.get("morning"),
+                afternoon=merged.get("afternoon"),
+                evening=merged.get("evening"),
+                hygiene=merged.get("hygiene") or [],
+                location=merged.get("location"),
+                games=merged.get("games") or [],
+                expenses=merged.get("expenses") or [],
+                health=merged.get("health") or [],
+                misc=merged.get("misc"),
+                needs_review=bool(merged.get("needs_review", False)),
+                facts_to_check=merged.get("facts_to_check") or [],
+                dreams=merged.get("dreams") or [],
+            )
+        except ValidationError as e:
+            raise HTTPException(status_code=422, detail=f"Некорректные данные: {e}")
+
+        day_dict = validated.model_dump()
+        day_dict["updated_at"] = merged["updated_at"]
+        db.upsert_day(conn, day_dict)
+
+        # Синхронизируем дочерние таблицы, если они были переданы
+        if "games" in request:
+            conn.execute("DELETE FROM games WHERE logical_date=?", (logical_date,))
+            for g in day_dict.get("games") or []:
+                conn.execute(
+                    "INSERT INTO games (logical_date, title, status, with_whom, impression) VALUES (?, ?, ?, ?, ?)",
+                    (logical_date, g.get("title"), g.get("status"), g.get("with_whom"), g.get("impression")),
+                )
+        if "expenses" in request:
+            conn.execute("DELETE FROM expenses WHERE logical_date=?", (logical_date,))
+            for e in day_dict.get("expenses") or []:
+                conn.execute(
+                    "INSERT INTO expenses (logical_date, item, cost, note) VALUES (?, ?, ?, ?)",
+                    (logical_date, e.get("item"), e.get("cost"), e.get("note")),
+                )
+        if "health" in request:
+            conn.execute("DELETE FROM health WHERE logical_date=?", (logical_date,))
+            for h in day_dict.get("health") or []:
+                conn.execute(
+                    "INSERT INTO health (logical_date, topic, details) VALUES (?, ?, ?)",
+                    (logical_date, h.get("topic"), h.get("details")),
+                )
+        conn.commit()
+        return {"status": "ok", "message": "День сохранён"}
     finally:
         conn.close()
 
