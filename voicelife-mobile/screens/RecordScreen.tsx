@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, FlatList, Pressable, Text, View } from 'react-native';
+import { Alert, FlatList, Pressable, Text, TextInput, View } from 'react-native';
 import {
   RecordingPresets,
   requestRecordingPermissionsAsync,
@@ -8,7 +8,7 @@ import {
 } from 'expo-audio';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 
-import { checkHealth, processInbox, uploadAudio } from '../services/api';
+import { addTextNote, checkHealth, uploadAudio } from '../services/api';
 import {
   deletePendingNote,
   getAllPendingNotes,
@@ -50,7 +50,8 @@ export default function RecordScreen({ navigation }: Props) {
 
   const [pendingNotes, setPendingNotes] = useState<PendingNote[]>([]);
   const [isUploading, setIsUploading] = useState(false);
-  const [isProcessing, setIsProcessing] = useState(false);
+  const [textNote, setTextNote] = useState('');
+  const [isSendingText, setIsSendingText] = useState(false);
   const [serverOnline, setServerOnline] = useState<boolean | null>(null);
   const [statusLine, setStatusLine] = useState('Готово к записи');
   const recordingStartedAt = useRef<Date | null>(null);
@@ -136,16 +137,24 @@ export default function RecordScreen({ navigation }: Props) {
     }
   }
 
-  async function runProcessing() {
-    setIsProcessing(true);
-    setStatusLine('Обработка inbox (Whisper → LLM)…');
+  async function sendTextNote() {
+    const text = textNote.trim();
+    if (!text) return;
+    setIsSendingText(true);
     try {
-      const result = await processInbox();
-      Alert.alert('Готово', result.message ?? 'Обработка завершена');
+      const online = await checkHealth();
+      setServerOnline(online);
+      if (!online) {
+        Alert.alert('Сервер недоступен', 'Проверьте, что ПК с VoiceLife включён и телефон в той же сети.');
+        return;
+      }
+      const res = await addTextNote(text);
+      setTextNote('');
+      setStatusLine(`Заметка сохранена на ${res.logical_date}`);
     } catch (e) {
-      Alert.alert('Ошибка обработки', e instanceof Error ? e.message : String(e));
+      Alert.alert('Ошибка', e instanceof Error ? e.message : String(e));
     } finally {
-      setIsProcessing(false);
+      setIsSendingText(false);
     }
   }
 
@@ -197,11 +206,29 @@ export default function RecordScreen({ navigation }: Props) {
           <Text style={styles.actionBtnText}>{isUploading ? 'Отправка…' : 'Отправить все'}</Text>
         </Pressable>
         <Pressable
-          onPress={runProcessing}
-          disabled={isProcessing}
-          style={[styles.actionBtn, styles.actionBtnAlt, isProcessing && styles.actionBtnDisabled]}
+          onPress={() => navigation.navigate('Settings')}
+          style={[styles.actionBtn, styles.actionBtnAlt]}
         >
-          <Text style={styles.actionBtnText}>{isProcessing ? 'Обработка…' : 'Обработать'}</Text>
+          <Text style={styles.actionBtnText}>Настройки</Text>
+        </Pressable>
+      </View>
+
+      <Text style={styles.sectionTitle}>Текстовая заметка</Text>
+      <View style={styles.textNoteBox}>
+        <TextInput
+          style={styles.textNoteInput}
+          placeholder="Напишите мысль за день…"
+          placeholderTextColor={colors.textMuted}
+          value={textNote}
+          onChangeText={setTextNote}
+          multiline
+        />
+        <Pressable
+          onPress={sendTextNote}
+          disabled={isSendingText || !textNote.trim()}
+          style={[styles.actionBtn, (isSendingText || !textNote.trim()) && styles.actionBtnDisabled]}
+        >
+          <Text style={styles.actionBtnText}>{isSendingText ? 'Отправка…' : 'Сохранить заметку'}</Text>
         </Pressable>
       </View>
 

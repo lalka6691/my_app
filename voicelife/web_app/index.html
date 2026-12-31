@@ -25,6 +25,20 @@
             </div>
         </header>
         <main>
+            <section id="textNoteSection" class="card" style="margin-bottom:16px;">
+                <h2>⌨️ Текстовая заметка</h2>
+                <div class="form-row">
+                    <div class="form-group" style="flex:0 0 190px;">
+                        <label>Дата и время</label>
+                        <input type="datetime-local" id="textNoteDate">
+                    </div>
+                    <div class="form-group" style="flex:1;">
+                        <label>Текст заметки</label>
+                        <textarea id="textNoteText" rows="2" placeholder="Напишите мысль за день..."></textarea>
+                    </div>
+                </div>
+                <button id="textNoteSaveBtn" class="btn btn-primary">💾 Сохранить текстовую заметку</button>
+            </section>
             <section id="daysListSection">
                 <h2>📅 Календарь дней</h2>
                 <div class="toolbar">

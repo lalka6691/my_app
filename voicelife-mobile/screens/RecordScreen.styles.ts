@@ -34,6 +34,18 @@ export const recordStyles = StyleSheet.create({
   actionBtnDisabled: { opacity: 0.5 },
   actionBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
   sectionTitle: { color: colors.text, fontSize: 16, fontWeight: '700', marginBottom: 8 },
+  textNoteBox: { gap: 8, marginBottom: 14 },
+  textNoteInput: {
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 10,
+    color: colors.text,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 15,
+    minHeight: 60,
+  },
   list: { flex: 1 },
   empty: { color: colors.textMuted, textAlign: 'center', marginTop: 20 },
   noteRow: {

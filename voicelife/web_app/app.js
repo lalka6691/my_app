@@ -461,4 +461,48 @@ document.getElementById('processBtn').addEventListener('click', async () => {
     }
 });
 
+// Текстовая заметка (без голоса)
+(function initTextNote() {
+    const dateInput = document.getElementById('textNoteDate');
+    const textInput = document.getElementById('textNoteText');
+    const saveBtn = document.getElementById('textNoteSaveBtn');
+    if (!dateInput || !textInput || !saveBtn) return;
+
+    // По умолчанию — текущее время (локальное, до минуты)
+    function setNow() {
+        const d = new Date();
+        const pad = (n) => String(n).padStart(2, '0');
+        dateInput.value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+    setNow();
+
+    saveBtn.addEventListener('click', async () => {
+        const text = textInput.value.trim();
+        if (!text) { showToast('Введите текст заметки', 'error'); return; }
+        const orig = saveBtn.textContent;
+        saveBtn.textContent = 'Сохранение...';
+        saveBtn.disabled = true;
+        try {
+            const payload = { text };
+            if (dateInput.value) payload.recorded_at = dateInput.value.replace('T', ' ');
+            const res = await fetch(API_BASE + '/notes/text', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const data = await res.json();
+            showToast(`Сохранено (день ${data.logical_date})`, 'success');
+            textInput.value = '';
+            setNow();
+            await loadDays();
+        } catch (e) {
+            showToast('Ошибка: ' + e.message, 'error');
+        } finally {
+            saveBtn.textContent = orig;
+            saveBtn.disabled = false;
+        }
+    });
+})();
+
 checkServer();

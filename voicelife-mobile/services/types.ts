@@ -90,6 +90,17 @@ export interface NoteItem {
   original_transcript: string;
   user_corrected: boolean;
   low_confidence: boolean;
+  source?: 'audio' | 'text' | string;
+}
+
+/** Результат серверного поиска GET /days/search */
+export interface SearchResult {
+  date: string;
+  source: 'day' | 'note' | string;
+  snippet: string;
+  note_id?: number;
+  recorded_at?: string;
+  note_source?: string;
 }
 
 export interface UploadResult {

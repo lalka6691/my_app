@@ -8,6 +8,7 @@ import type {
   DaySummary,
   NoteItem,
   ProcessResult,
+  SearchResult,
   UploadResult,
 } from './types';
 
@@ -120,4 +121,24 @@ export async function uploadAudio(
 /** Запуск пайплайна Whisper → LLM → SQLite → Excel. Может идти долго. */
 export async function processInbox(): Promise<ProcessResult> {
   return request<ProcessResult>('/process', { method: 'POST' }, 30 * 60 * 1000);
+}
+
+/** Добавляет текстовую заметку (без Whisper). recording: локальное ISO время. */
+export async function addTextNote(
+  text: string,
+  recordedAt?: string,
+): Promise<{ status: string; id: number | null; logical_date: string; recorded_at: string }> {
+  return request('/notes/text', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, ...(recordedAt ? { recorded_at: recordedAt } : {}) }),
+  });
+}
+
+/** Серверный полнотекстовый поиск по дням и полным транскриптам (notes.transcript). */
+export async function searchDays(q: string): Promise<SearchResult[]> {
+  const data = await request<{ q: string; results: SearchResult[]; count: number }>(
+    '/days/search?q=' + encodeURIComponent(q),
+  );
+  return data.results ?? [];
 }

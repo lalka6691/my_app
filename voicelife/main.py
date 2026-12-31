@@ -93,13 +93,44 @@ def _save_upload(file: UploadFile, recorded_at: Optional[str] = None) -> Path:
     return dest
 
 
+def _notes_for_day(conn, ld: str) -> list[dict]:
+    """Все заметки дня (audio + text) в формате, который ждёт structure_day."""
+    cur = conn.execute(
+        "SELECT recorded_at, transcript, low_confidence, is_dream, source FROM notes WHERE logical_date=? ORDER BY recorded_at, id",
+        (ld,),
+    )
+    notes = []
+    for recorded_at, transcript, low_confidence, is_dream, source in cur.fetchall():
+        notes.append({
+            "recorded_at": recorded_at or "",
+            "transcript": transcript or "",
+            "low_confidence": bool(low_confidence),
+            "is_dream": bool(is_dream),
+            "source": source or "audio",
+        })
+    return notes
+
+
 def _run_pipeline() -> dict:
     conn = db.init_db()
     try:
         audio_exts = {".m4a", ".mp3", ".wav", ".ogg", ".opus", ".aac"}
         files = [p for p in INBOX.iterdir() if p.suffix.lower() in audio_exts]
-        if not files:
-            return {"processed": 0, "message": "Нет файлов в inbox/"}
+
+        # Дни с ещё не структурированными текстовыми заметками
+        days_to_process: set[str] = set()
+        text_days = conn.execute(
+            """SELECT DISTINCT n.logical_date
+               FROM notes n
+               LEFT JOIN processed_files p ON p.file_hash = n.file_hash
+               WHERE n.source='text' AND p.file_hash IS NULL"""
+        ).fetchall()
+        for (ld,) in text_days:
+            if ld:
+                days_to_process.add(ld)
+
+        if not files and not days_to_process:
+            return {"processed": 0, "message": "Нет файлов в inbox/ и текстовых заметок"}
 
         if not process_folder.ensure_ollama_running():
             raise HTTPException(
@@ -107,12 +138,11 @@ def _run_pipeline() -> dict:
                 detail="Ollama не запущена и не удалось её запустить. Запустите Ollama (меню Пуск) и повторите.",
             )
 
-        by_date = process_folder.transcribe_all(conn, files)
+        by_date = process_folder.transcribe_all(conn, files) if files else {}
 
         total_dreams = 0
         total_low_conf = 0
         for ld, notes in sorted(by_date.items()):
-            day_json = process_folder.structure_day(ld, notes)
             for n in notes:
                 db.save_note(
                     conn,
@@ -125,14 +155,31 @@ def _run_pipeline() -> dict:
                     low_confidence=n.get("low_confidence", False),
                     is_dream=n.get("is_dream", False),
                     filename=n["path"].name,
+                    source="audio",
                 )
                 if n.get("is_dream"):
                     total_dreams += 1
                 if n.get("low_confidence"):
                     total_low_conf += 1
-            db.upsert_day(conn, day_json)
+            days_to_process.add(ld)
             for n in notes:
                 db.mark_processed(conn, n["file_hash"], ld, datetime.now().isoformat())
+
+        # Структурируем каждый затронутый день по ВСЕМ его заметкам (audio + text)
+        for ld in sorted(days_to_process):
+            day_notes = _notes_for_day(conn, ld)
+            if not day_notes:
+                continue
+            day_json = process_folder.structure_day(ld, day_notes)
+            db.upsert_day(conn, day_json)
+            # помечаем текстовые заметки дня обработанными
+            conn.execute(
+                """INSERT OR IGNORE INTO processed_files (file_hash, logical_date, processed_at)
+                   SELECT file_hash, ?, ? FROM notes
+                   WHERE logical_date=? AND source='text'""",
+                (ld, datetime.now().isoformat(), ld),
+            )
+            conn.commit()
 
         process_folder.export_excel(conn)
 
@@ -152,10 +199,10 @@ def _run_pipeline() -> dict:
         conn.close()
         return {
             "processed": len(files),
-            "days": list(by_date.keys()),
+            "days": sorted(days_to_process),
             "dreams": total_dreams,
             "low_confidence": total_low_conf,
-            "message": f"Обработано {len(files)} файлов, дней: {len(by_date)}",
+            "message": f"Обработано {len(files)} файлов, дней: {len(days_to_process)}",
         }
     except HTTPException:
         try:
@@ -238,6 +285,72 @@ async def get_days():
                 "review_reasons": json.loads(row[10]) if row[10] else [],
             })
         return {"days": days, "count": len(days)}
+    finally:
+        conn.close()
+
+
+def _make_snippet(text: str, q: str, radius: int = 60) -> str:
+    """Вырезка вокруг первого вхождения q (регистронезависимо)."""
+    if not text:
+        return ""
+    low = text.lower()
+    pos = low.find(q.lower())
+    if pos < 0:
+        return text[: radius * 2].strip()
+    start = max(0, pos - radius)
+    end = min(len(text), pos + len(q) + radius)
+    snip = text[start:end].strip()
+    return ("…" if start > 0 else "") + snip + ("…" if end < len(text) else "")
+
+
+@app.get("/days/search")
+async def search_days(q: str = ""):
+    """Полнотекстовый поиск: по структуре дня (days) и по полным транскриптам (notes).
+
+    Возвращает список совпадений: date, source ('day'|'note'), snippet.
+    Ищется и в summary/полях дня, и в notes.transcript (полный текст Whisper/текстовых заметок).
+    """
+    q = (q or "").strip()
+    if not q:
+        return {"q": q, "results": [], "count": 0}
+
+    conn = db.init_db()
+    try:
+        results: list[dict] = []
+
+        # 1) По структуре дня
+        cur = conn.execute(
+            """SELECT logical_date, micro_summary, morning, afternoon, evening, misc, keywords, strangers
+               FROM days
+               WHERE micro_summary LIKE ? OR morning LIKE ? OR afternoon LIKE ? OR evening LIKE ?
+                  OR misc LIKE ? OR keywords LIKE ? OR strangers LIKE ? OR logical_date LIKE ?
+               ORDER BY logical_date DESC""",
+            tuple([f"%{q}%"] * 8),
+        )
+        for row in cur.fetchall():
+            ld = row[0]
+            snippet = _make_snippet(row[1] or row[2] or row[3] or row[4] or row[5] or row[6] or row[7] or "", q)
+            results.append({"date": ld, "source": "day", "snippet": snippet})
+
+        # 2) По полным транскриптам (notes.transcript)
+        cur = conn.execute(
+            """SELECT id, logical_date, recorded_at, transcript, source
+               FROM notes
+               WHERE transcript LIKE ?
+               ORDER BY logical_date DESC, recorded_at""",
+            (f"%{q}%",),
+        )
+        for note_id, ld, recorded_at, transcript, source in cur.fetchall():
+            results.append({
+                "date": ld,
+                "source": "note",
+                "note_id": note_id,
+                "recorded_at": recorded_at,
+                "note_source": source or "audio",
+                "snippet": _make_snippet(transcript or "", q),
+            })
+
+        return {"q": q, "results": results, "count": len(results)}
     finally:
         conn.close()
 
@@ -436,13 +549,67 @@ async def update_day(logical_date: str, request: dict):
         conn.close()
 
 
+@app.post("/notes/text")
+async def add_text_note(request: dict):
+    """Добавляет текстовую заметку (без Whisper).
+
+    Тело: {"text": "...", "recorded_at"?: "YYYY-MM-DD HH:MM" | ISO}
+    Возвращает созданную заметку. Логический день считается так же, как у аудио
+    (записи 00:00–03:59 относятся к предыдущему дню).
+    """
+    text = (request.get("text") or "").strip()
+    if not text:
+        raise HTTPException(status_code=422, detail="Пустой текст заметки")
+    recorded_at_raw = request.get("recorded_at")
+    now = datetime.now()
+    if recorded_at_raw:
+        parsed = None
+        for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+            try:
+                parsed = datetime.strptime(recorded_at_raw[:19], fmt)
+                break
+            except ValueError:
+                continue
+        if parsed is None:
+            raise HTTPException(status_code=422, detail=f"Неверный формат recorded_at: {recorded_at_raw}")
+        now = parsed
+
+    ld = process_folder.logical_date(now)
+    recorded_at = now.strftime("%Y-%m-%d %H:%M")
+    file_hash = "text:" + hashlib.sha256(f"{text}|{recorded_at}".encode("utf-8")).hexdigest()
+
+    conn = db.init_db()
+    try:
+        db.save_note(
+            conn,
+            file_hash,
+            recorded_at,
+            ld,
+            text,
+            low_confidence=False,
+            is_dream=text.lower().startswith("dream_"),
+            filename=None,
+            source="text",
+        )
+        row = conn.execute("SELECT id FROM notes WHERE file_hash=?", (file_hash,)).fetchone()
+        return {
+            "status": "ok",
+            "id": row[0] if row else None,
+            "logical_date": ld,
+            "recorded_at": recorded_at,
+            "message": "Текстовая заметка сохранена",
+        }
+    finally:
+        conn.close()
+
+
 @app.get("/notes/{logical_date}")
 async def get_notes(logical_date: str):
     """Возвращает список оригинальных транскрипций для дня."""
     conn = db.init_db()
     try:
         cur = conn.execute(
-            "SELECT id, logical_date, transcript, original_transcript, user_corrected, low_confidence FROM notes WHERE logical_date=?",
+            "SELECT id, logical_date, transcript, original_transcript, user_corrected, low_confidence, source FROM notes WHERE logical_date=?",
             (logical_date,),
         )
         rows = cur.fetchall()
@@ -455,6 +622,7 @@ async def get_notes(logical_date: str):
                 "original_transcript": row[2] if row[2] else "",
                 "user_corrected": bool(row[4]),
                 "low_confidence": bool(row[5]),
+                "source": row[6] or "audio",
             })
         return {"notes": notes}
     finally:

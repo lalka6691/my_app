@@ -68,7 +68,8 @@ CREATE TABLE IF NOT EXISTS notes (
   original_transcript TEXT,
   user_corrected INTEGER DEFAULT 0,
   low_confidence INTEGER DEFAULT 0,
-  is_dream INTEGER DEFAULT 0
+  is_dream INTEGER DEFAULT 0,
+  source TEXT DEFAULT 'audio'
 );
 
 CREATE VIRTUAL TABLE IF NOT EXISTS days_fts USING fts5(
@@ -94,6 +95,7 @@ def migrate_db(conn):
         ('user_corrected', 'INTEGER DEFAULT 0'),
         ('low_confidence', 'INTEGER DEFAULT 0'),
         ('filename', 'TEXT'),
+        ('source', "TEXT DEFAULT 'audio'"),
     ]:
         col_name, col_type = col_def
         try:
@@ -143,14 +145,18 @@ def save_note(
     original_transcript: str | None = None,
     user_corrected: bool = False,
     filename: str | None = None,
+    source: str = "audio",
 ):
     """Сохраняет заметку. Защита от дублей: если заметка с таким file_hash
-    уже есть — обновляем её, а не вставляем вторую копию."""
+    уже есть — обновляем её, а не вставляем вторую копию.
+
+    source: 'audio' (Whisper) или 'text' (текстовый ввод).
+    """
     cur = conn.execute("SELECT id FROM notes WHERE file_hash=?", (file_hash,))
     row = cur.fetchone()
     if row:
         conn.execute(
-            "UPDATE notes SET recorded_at=?, logical_date=?, transcript=?, low_confidence=?, is_dream=?, filename=? WHERE id=?",
+            "UPDATE notes SET recorded_at=?, logical_date=?, transcript=?, low_confidence=?, is_dream=?, filename=?, source=? WHERE id=?",
             (
                 recorded_at,
                 logical_date,
@@ -158,6 +164,7 @@ def save_note(
                 int(low_confidence),
                 int(is_dream),
                 filename,
+                source,
                 row[0],
             ),
         )
@@ -167,8 +174,8 @@ def save_note(
     conn.execute(
         """INSERT INTO notes
            (file_hash, filename, recorded_at, logical_date, transcript,
-            original_transcript, user_corrected, low_confidence, is_dream)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            original_transcript, user_corrected, low_confidence, is_dream, source)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             file_hash,
             filename,
@@ -179,6 +186,7 @@ def save_note(
             int(user_corrected),
             int(low_confidence),
             int(is_dream),
+            source,
         ),
     )
     conn.commit()
