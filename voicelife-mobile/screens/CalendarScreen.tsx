@@ -181,7 +181,12 @@ export default function CalendarScreen({ navigation }: Props) {
               </View>
             </View>
             <Text style={cs.text}>{item.micro_summary ?? 'Без описания'}</Text>
-            {item.needs_review ? <Text style={{ color: colors.warning, marginTop: 6 }}>⚠ Требует проверки</Text> : null}
+            {item.needs_review ? (
+              <Text style={{ color: colors.warning, marginTop: 6 }}>
+                ⚠ Требует проверки
+                {item.review_reasons && item.review_reasons.length > 0 ? ' (' + item.review_reasons.join(', ') + ')' : ''}
+              </Text>
+            ) : null}
           </Pressable>
         )}
         ListEmptyComponent={

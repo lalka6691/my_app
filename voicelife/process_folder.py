@@ -250,6 +250,7 @@ class DaySchema(BaseModel):
     health: list[dict]
     misc: str | None = None
     needs_review: bool = False
+    review_reasons: list[str] = []
     facts_to_check: list[str] = []
     dreams: list[dict] = []
 
@@ -332,8 +333,9 @@ def structure_day(ld: str, notes: list[dict]) -> dict:
     notes_block = prompts.build_notes_block(notes)
     user_msg = prompts.USER_TEMPLATE.format(logical_date=ld, notes_block=notes_block)
 
-    # needs_review: true если хотя бы одна заметка low_confidence
-    needs_review = any(n.get("low_confidence", False) for n in notes)
+    # needs_review: true если хотя бы одна заметка low_confidence (Whisper не уверен)
+    low_conf_notes = [n for n in notes if n.get("low_confidence", False)]
+    needs_review = bool(low_conf_notes)
 
     # facts_to_check: числа с контекстом из транскриптов
     facts_to_check = extract_facts_to_check(notes)
@@ -354,8 +356,15 @@ def structure_day(ld: str, notes: list[dict]) -> dict:
             raw = resp["message"]["content"]
             data = json.loads(raw)
             validated = DaySchema(**data).model_dump()
-            # Добавляем needs_review и facts_to_check (LLM может их не вернуть, добавляем сами)
-            validated["needs_review"] = needs_review or validated.get("needs_review", False)
+            # Причины «требует проверки»: недостоверный Whisper и/или сам LLM
+            reasons: list[str] = []
+            if needs_review:
+                reasons.append("whisper_low_confidence")
+            if validated.get("needs_review"):
+                reasons.append("llm_unsure")
+            # Не даём LLM включать флаг «на пустом месте»: только если есть причина
+            validated["needs_review"] = bool(reasons)
+            validated["review_reasons"] = reasons
             validated["facts_to_check"] = facts_to_check
             return validated
         except (json.JSONDecodeError, ValidationError) as e:

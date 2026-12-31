@@ -24,7 +24,8 @@ CREATE TABLE IF NOT EXISTS days (
   dreams TEXT,
   strangers TEXT,
   mood INTEGER,
-  energy INTEGER
+  energy INTEGER,
+  review_reasons TEXT
 );
 
 CREATE TABLE IF NOT EXISTS games (
@@ -105,7 +106,7 @@ def migrate_db(conn):
         conn.execute('ALTER TABLE days ADD COLUMN strangers TEXT')
     except sqlite3.OperationalError:
         pass
-    for _col, _type in (('mood', 'INTEGER'), ('energy', 'INTEGER')):
+    for _col, _type in (('mood', 'INTEGER'), ('energy', 'INTEGER'), ('review_reasons', 'TEXT')):
         try:
             conn.execute(f'ALTER TABLE days ADD COLUMN {_col} {_type}')
         except sqlite3.OperationalError:
@@ -143,6 +144,26 @@ def save_note(
     user_corrected: bool = False,
     filename: str | None = None,
 ):
+    """Сохраняет заметку. Защита от дублей: если заметка с таким file_hash
+    уже есть — обновляем её, а не вставляем вторую копию."""
+    cur = conn.execute("SELECT id FROM notes WHERE file_hash=?", (file_hash,))
+    row = cur.fetchone()
+    if row:
+        conn.execute(
+            "UPDATE notes SET recorded_at=?, logical_date=?, transcript=?, low_confidence=?, is_dream=?, filename=? WHERE id=?",
+            (
+                recorded_at,
+                logical_date,
+                transcript,
+                int(low_confidence),
+                int(is_dream),
+                filename,
+                row[0],
+            ),
+        )
+        conn.commit()
+        return
+
     conn.execute(
         """INSERT INTO notes
            (file_hash, filename, recorded_at, logical_date, transcript,
@@ -168,8 +189,8 @@ def upsert_day(conn, day_json: dict):
         """INSERT INTO days
            (logical_date, day_color, micro_summary, keywords, wake_up,
             morning, afternoon, evening, hygiene, location, misc,
-            raw_json, updated_at, needs_review, facts_to_check, dreams, strangers, mood, energy)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            raw_json, updated_at, needs_review, facts_to_check, dreams, strangers, mood, energy, review_reasons)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(logical_date) DO UPDATE SET
             day_color=excluded.day_color,
             micro_summary=excluded.micro_summary,
@@ -188,7 +209,8 @@ def upsert_day(conn, day_json: dict):
             dreams=excluded.dreams,
             strangers=excluded.strangers,
             mood=excluded.mood,
-            energy=excluded.energy""",
+            energy=excluded.energy,
+            review_reasons=excluded.review_reasons""",
         (
             day_json.get("date"),
             day_json.get("day_color"),
@@ -209,6 +231,7 @@ def upsert_day(conn, day_json: dict):
             json.dumps(day_json.get("strangers", []), ensure_ascii=False),
             day_json.get("mood"),
             day_json.get("energy"),
+            json.dumps(day_json.get("review_reasons", []), ensure_ascii=False),
         ),
     )
     conn.commit()

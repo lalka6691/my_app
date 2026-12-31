@@ -220,7 +220,7 @@ async def get_days():
     conn = db.init_db()
     try:
         cur = conn.execute(
-            "SELECT logical_date, day_color, micro_summary, needs_review, facts_to_check, dreams, strangers, keywords, mood, energy FROM days ORDER BY logical_date"
+            "SELECT logical_date, day_color, micro_summary, needs_review, facts_to_check, dreams, strangers, keywords, mood, energy, review_reasons FROM days ORDER BY logical_date"
         )
         days = []
         for row in cur.fetchall():
@@ -235,6 +235,7 @@ async def get_days():
                 "keywords": json.loads(row[7]) if row[7] else [],
                 "mood": row[8],
                 "energy": row[9],
+                "review_reasons": json.loads(row[10]) if row[10] else [],
             })
         return {"days": days, "count": len(days)}
     finally:
@@ -298,7 +299,7 @@ async def get_day(logical_date: str):
     conn = db.init_db()
     try:
         cur = conn.execute(
-            "SELECT logical_date, day_color, micro_summary, wake_up, morning, afternoon, evening, hygiene, location, misc, needs_review, facts_to_check, dreams, strangers, keywords, mood, energy FROM days WHERE logical_date=?",
+            "SELECT logical_date, day_color, micro_summary, wake_up, morning, afternoon, evening, hygiene, location, misc, needs_review, facts_to_check, dreams, strangers, keywords, mood, energy, review_reasons FROM days WHERE logical_date=?",
             (logical_date,),
         )
         row = cur.fetchone()
@@ -333,6 +334,7 @@ async def get_day(logical_date: str):
             "keywords": json.loads(row[14]) if row[14] else [],
             "mood": row[15],
             "energy": row[16],
+            "review_reasons": json.loads(row[17]) if row[17] else [],
             "games": [
                 {"title": g[0], "status": g[1], "with_whom": g[2], "impression": g[3]} for g in games
             ],
@@ -366,7 +368,7 @@ async def update_day(logical_date: str, request: dict):
         for key in (
             "day_color", "micro_summary", "wake_up", "morning", "afternoon", "evening",
             "hygiene", "location", "strangers", "games", "expenses", "health", "misc",
-            "needs_review", "facts_to_check", "dreams", "keywords", "mood", "energy",
+            "needs_review", "facts_to_check", "dreams", "keywords", "mood", "energy", "review_reasons",
         ):
             if key in request:
                 merged[key] = request[key]
@@ -383,6 +385,7 @@ async def update_day(logical_date: str, request: dict):
                 keywords=merged.get("keywords") or [],
                 mood=merged.get("mood"),
                 energy=merged.get("energy"),
+                review_reasons=merged.get("review_reasons") or [],
                 wake_up=merged.get("wake_up") or {},
                 morning=merged.get("morning"),
                 afternoon=merged.get("afternoon"),

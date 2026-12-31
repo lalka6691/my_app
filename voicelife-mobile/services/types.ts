@@ -49,6 +49,7 @@ export interface DaySummary {
   keywords: string[];
   mood?: number | null;
   energy?: number | null;
+  review_reasons?: string[];
 }
 
 /** Полная карточка дня: GET /days/{date}. */
@@ -66,6 +67,7 @@ export interface DayDetail {
   keywords: string[];
   mood?: number | null;
   energy?: number | null;
+  review_reasons?: string[];
   misc: string | null;
   needs_review: boolean;
   facts_to_check: string[];

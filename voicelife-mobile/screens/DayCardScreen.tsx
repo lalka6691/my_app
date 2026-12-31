@@ -118,7 +118,23 @@ export default function DayCardScreen({ route }: Props) {
       </View>
 
       {day.micro_summary ? <Text style={[cs.text, styles.summary]}>{day.micro_summary}</Text> : null}
-      {day.needs_review ? <Text style={{ color: colors.warning }}>⚠ Требует проверки</Text> : null}
+      {day.needs_review ? (
+        <Text style={{ color: colors.warning }}>
+          ⚠ Требует проверки
+          {day.review_reasons && day.review_reasons.length > 0
+            ? ' — ' +
+              day.review_reasons
+                .map((r) =>
+                  r === 'whisper_low_confidence'
+                    ? 'Whisper не уверен в тексте'
+                    : r === 'llm_unsure'
+                      ? 'нейронка не уверена в фактах'
+                      : r,
+                )
+                .join(', ')
+            : ''}
+        </Text>
+      ) : null}
 
       {day.mood != null || day.energy != null ? (
         <Block label="Настроение и энергия">
