@@ -188,13 +188,28 @@ function renderCalendar(days) {
         if (day) {
             cell.classList.add('has-day');
             if (day.needs_review) cell.classList.add('needs-review');
+            const color = getDayColor(day.day_color);
+            // цветная рамка/фон по цвету дня
+            cell.style.borderColor = color;
+            cell.style.boxShadow = `inset 0 0 0 1px ${color}55`;
             const dot = document.createElement('div');
             dot.className = 'cal-day-dot' + (day.needs_review ? ' needs-review' : '');
+            dot.style.background = color;
             cell.appendChild(dot);
             const summary = document.createElement('div');
             summary.className = 'cal-day-summary';
             summary.textContent = day.micro_summary || '';
             cell.appendChild(summary);
+            if (day.mood != null || day.energy != null) {
+                const meta = document.createElement('div');
+                meta.className = 'cal-day-meta';
+                meta.style.cssText = 'font-size:10px;color:var(--text-muted,#94a3b8);margin-top:2px;';
+                meta.textContent = [
+                    day.mood != null ? `★${day.mood}` : null,
+                    day.energy != null ? `⚡${day.energy}` : null,
+                ].filter(Boolean).join(' ');
+                cell.appendChild(meta);
+            }
             cell.onclick = () => openDayEditor(day);
         } else {
             cell.onclick = null;
@@ -240,12 +255,74 @@ async function openDayEditor(day) {
         currentDay = await res.json();
         populateForm(currentDay);
         await loadDayAudio(day.date);
+        await loadDayNotes(day.date);
         daysListSection.style.display = 'none';
+        document.getElementById('calendarSection').style.display = 'none';
         dayEditorSection.style.display = 'block';
         document.getElementById('editorTitle').textContent = 'Редактирование: ' + currentDay.date;
         saveMessage.style.display = 'none';
         showTab('main');
     } catch (e) { showToast('Не удалось загрузить день', 'error'); }
+}
+
+async function loadDayNotes(date) {
+    const container = document.getElementById('dayNotesContainer');
+    if (!container) return;
+    container.innerHTML = '<p class="hint">Загрузка заметок...</p>';
+    try {
+        const res = await fetch(API_BASE + '/notes/' + date);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        const notes = data.notes || [];
+        if (notes.length === 0) {
+            container.innerHTML = '<p class="hint">Заметок пока нет.</p>';
+            return;
+        }
+        container.innerHTML = '';
+        notes.forEach((n) => {
+            const box = document.createElement('div');
+            box.style.cssText = 'border:1px solid var(--border,#334155);border-radius:8px;padding:10px;margin-bottom:10px;';
+            const isText = n.source === 'text';
+            const head = document.createElement('div');
+            head.style.cssText = 'font-size:12px;color:var(--text-muted,#94a3b8);margin-bottom:6px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;';
+            head.textContent = `${isText ? '⌨️ текст' : '🎤 аудио'} · ${n.recorded_at || ''}` +
+                (n.low_confidence ? ' · ⚠ низкая уверенность' : '') +
+                (n.user_corrected ? ' · исправлено' : '');
+            box.appendChild(head);
+
+            const ta = document.createElement('textarea');
+            ta.rows = 4;
+            ta.style.width = '100%';
+            ta.value = n.transcript || '';
+            box.appendChild(ta);
+
+            const saveBtn = document.createElement('button');
+            saveBtn.type = 'button';
+            saveBtn.className = 'btn btn-secondary';
+            saveBtn.style.marginTop = '6px';
+            saveBtn.textContent = '💾 Сохранить заметку';
+            saveBtn.onclick = async () => {
+                saveBtn.disabled = true;
+                try {
+                    const r = await fetch(API_BASE + '/note/' + n.id, {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ transcript: ta.value, user_corrected: true }),
+                    });
+                    if (!r.ok) throw new Error('HTTP ' + r.status);
+                    showToast('Заметка сохранена', 'success');
+                } catch (e) {
+                    showToast('Ошибка: ' + e.message, 'error');
+                } finally {
+                    saveBtn.disabled = false;
+                }
+            };
+            box.appendChild(saveBtn);
+            container.appendChild(box);
+        });
+    } catch (e) {
+        container.innerHTML = '<p class="hint">Не удалось загрузить заметки: ' + e.message + '</p>';
+    }
 }
 
 async function loadDayAudio(date) {
@@ -314,7 +391,6 @@ function populateForm(day) {
     document.getElementById('fieldHealth').value = Array.isArray(day.health) ? JSON.stringify(day.health, null, 2) : (day.health || '');
     document.getElementById('fieldDreams').value = Array.isArray(day.dreams) ? JSON.stringify(day.dreams, null, 2) : (day.dreams || '');
     document.getElementById('fieldFactsToCheck').value = Array.isArray(day.facts_to_check) ? day.facts_to_check.join('\\n') : (day.facts_to_check || '');
-    document.getElementById('fieldOriginalTranscript').value = day.original_transcript || '';
     const lowConfFlag = document.getElementById('lowConfFlag');
     if (lowConfFlag) {
         lowConfFlag.textContent = day.low_confidence ? '⚠ Низкая уверенность Whisper' : '';
@@ -394,6 +470,16 @@ function backToList() {
     dayEditorSection.style.display = 'none';
     dayForm.reset();
     saveMessage.style.display = 'none';
+    // вернуть текущий вид (список или календарь)
+    if (currentView === 'calendar') {
+        daysGrid.style.display = 'none';
+        emptyState.style.display = 'none';
+        document.getElementById('calendarSection').style.display = 'block';
+    } else {
+        daysGrid.style.display = '';
+        emptyState.style.display = '';
+        document.getElementById('calendarSection').style.display = 'none';
+    }
 }
 
 document.getElementById('backToListBtn').onclick = backToList;
@@ -406,7 +492,8 @@ document.getElementById('viewListBtn').addEventListener('click', () => {
     currentView = 'list';
     document.getElementById('viewListBtn').classList.add('active');
     document.getElementById('viewCalendarBtn').classList.remove('active');
-    document.getElementById('daysListSection').style.display = 'block';
+    document.getElementById('daysGrid').style.display = '';
+    document.getElementById('emptyState').style.display = '';
     document.getElementById('calendarSection').style.display = 'none';
     renderDays(filteredDays);
 });
@@ -415,7 +502,8 @@ document.getElementById('viewCalendarBtn').addEventListener('click', () => {
     currentView = 'calendar';
     document.getElementById('viewCalendarBtn').classList.add('active');
     document.getElementById('viewListBtn').classList.remove('active');
-    document.getElementById('daysListSection').style.display = 'none';
+    document.getElementById('daysGrid').style.display = 'none';
+    document.getElementById('emptyState').style.display = 'none';
     document.getElementById('calendarSection').style.display = 'block';
     renderDays(filteredDays);
 });

@@ -55,23 +55,24 @@
                 <div id="emptyState" class="empty-state" style="display: none;">
                     <p>Дней не найдено. Запустите обработку на сервере.</p>
                 </div>
-
-                <!-- Календарь -->
-                <section id="calendarSection" style="display: none;">
-                    <div class="calendar-header">
-                        <button id="calPrevMonth">‹</button>
-                        <h3 id="calMonthYear"></h3>
-                        <button id="calNextMonth">›</button>
-                        <button id="calTodayBtn">Сегодня</button>
-                    </div>
-                    <div class="calendar-weekdays" id="calWeekdays"></div>
-                    <div class="calendar-grid" id="calGrid"></div>
-                    <div id="calEmptyState" style="display: none; text-align: center; padding: 40px; color: var(--text-muted);">
-                        <p>Записей в этом месяце нет.</p>
-                        <p>Положите голосовые в <code>inbox/</code> и запустите обработку.</p>
-                    </div>
-                </section>
             </section>
+
+            <!-- Календарь (отдельная секция, вне daysListSection — иначе скрывается вместе с ней) -->
+            <section id="calendarSection" style="display: none;">
+                <div class="calendar-header">
+                    <button id="calPrevMonth">‹</button>
+                    <h3 id="calMonthYear"></h3>
+                    <button id="calNextMonth">›</button>
+                    <button id="calTodayBtn">Сегодня</button>
+                </div>
+                <div class="calendar-weekdays" id="calWeekdays"></div>
+                <div class="calendar-grid" id="calGrid"></div>
+                <div id="calEmptyState" style="display: none; text-align: center; padding: 40px; color: var(--text-muted);">
+                    <p>Записей в этом месяце нет.</p>
+                    <p>Положите голосовые в <code>inbox/</code> и запустите обработку.</p>
+                </div>
+            </section>
+
             <section id="dayEditorSection" style="display: none;">
                 <div class="editor-header">
                     <button id="backToListBtn" class="btn btn-secondary">← Назад к списку</button>
@@ -81,7 +82,7 @@
                 <div class="tabs">
                     <button class="tab-btn active" onclick="showTab('main')">Основное</button>
                     <button class="tab-btn" onclick="showTab('structured')">Структура</button>
-                    <button class="tab-btn" onclick="showTab('audio')">Аудио</button>
+                    <button class="tab-btn" onclick="showTab('audio')">Заметки и аудио</button>
                 </div>
                 <form id="dayForm">
                     <input type="hidden" id="fieldLogicalDate">
@@ -190,8 +191,10 @@
                     </div>
                     <div id="tab-audio" style="display:none;">
                         <div class="form-group">
-                            <label>Оригинальная транскрипция (Whisper)</label>
-                            <textarea id="fieldOriginalTranscript" rows="6" readonly></textarea>
+                            <label>Заметки дня (голос и текст)</label>
+                            <div id="dayNotesContainer">
+                                <p class="hint">Заметок пока нет.</p>
+                            </div>
                         </div>
                         <div class="form-group">
                             <label>Аудио-запись дня</label>

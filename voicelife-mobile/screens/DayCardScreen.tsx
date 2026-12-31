@@ -250,11 +250,12 @@ export default function DayCardScreen({ route }: Props) {
       ) : null}
 
       {notes.length > 0 ? (
-        <Block label="Транскрипции">
+        <Block label="Заметки дня">
           {notes.map((n) => (
             <View key={n.id} style={styles.noteBox}>
               <Text style={cs.muted}>
-                {n.low_confidence ? '⚠ низкая уверенность' : 'заметка'}
+                {n.source === 'text' ? '⌨️ текст' : '🎤 аудио'}
+                {n.low_confidence ? ' · ⚠ низкая уверенность' : ''}
                 {n.user_corrected ? ' · исправлено' : ''}
               </Text>
               <Text style={cs.text}>{n.transcript || '—'}</Text>

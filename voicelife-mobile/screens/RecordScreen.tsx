@@ -213,6 +213,9 @@ export default function RecordScreen({ navigation }: Props) {
         </Pressable>
       </View>
 
+      {/* Текстовая заметка с телефона — временно скрыта: пока текстовые заметки
+          вводятся только с ПК (веб-интерфейс). API POST /notes/text уже есть,
+          при желании легко вернуть блок ниже.
       <Text style={styles.sectionTitle}>Текстовая заметка</Text>
       <View style={styles.textNoteBox}>
         <TextInput
@@ -231,6 +234,7 @@ export default function RecordScreen({ navigation }: Props) {
           <Text style={styles.actionBtnText}>{isSendingText ? 'Отправка…' : 'Сохранить заметку'}</Text>
         </Pressable>
       </View>
+      */}
 
       <Text style={styles.sectionTitle}>Очередь на отправку</Text>
       <FlatList
