@@ -9,6 +9,16 @@ import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
+# На Windows stdout/stderr могут быть в cp1251 (например, при перенаправлении в файл).
+# Принудительно включаем UTF-8, чтобы кириллица и символы вроде «→» не валили print().
+for _stream_name in ("stdout", "stderr"):
+    _stream = getattr(sys, _stream_name, None)
+    if _stream is not None and hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
 # CUDA DLLs для faster-whisper (nvidia-cublas-cu12, nvidia-cudnn-cu12)
 _venv = Path(__file__).parent / ".venv" / "Lib" / "site-packages" / "nvidia"
 for _sub in ["cublas/bin", "cudnn/bin"]:

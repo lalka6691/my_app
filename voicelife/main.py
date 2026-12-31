@@ -12,12 +12,23 @@ VoiceLife — FastAPI сервер (Спринт 1).
 """
 
 import os
+import sys
 import json
 import shutil
 import hashlib
 from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
+
+# На Windows stdout/stderr могут быть в cp1251 (при перенаправлении в файл) —
+# включаем UTF-8, чтобы кириллица и «→» не валили print().
+for _stream_name in ("stdout", "stderr"):
+    _stream = getattr(sys, _stream_name, None)
+    if _stream is not None and hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
 
 from fastapi import FastAPI, UploadFile, File, HTTPException, Form
 from fastapi.responses import JSONResponse, FileResponse
