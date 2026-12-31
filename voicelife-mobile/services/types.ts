@@ -26,6 +26,11 @@ export interface HealthItem {
   details?: string | null;
 }
 
+export interface Stranger {
+  who: string;
+  context?: string | null;
+}
+
 export interface Dream {
   text: string;
   lucid?: boolean | null;
@@ -40,6 +45,8 @@ export interface DaySummary {
   needs_review: boolean;
   facts_to_check: string[];
   dreams: Dream[];
+  strangers: Stranger[];
+  keywords: string[];
 }
 
 /** Полная карточка дня: GET /days/{date}. */
@@ -53,6 +60,8 @@ export interface DayDetail {
   evening: string | null;
   hygiene: string[];
   location: string | null;
+  strangers: Stranger[];
+  keywords: string[];
   misc: string | null;
   needs_review: boolean;
   facts_to_check: string[];

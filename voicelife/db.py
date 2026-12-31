@@ -21,7 +21,8 @@ CREATE TABLE IF NOT EXISTS days (
   updated_at TEXT,
   needs_review INTEGER DEFAULT 0,
   facts_to_check TEXT,
-  dreams TEXT
+  dreams TEXT,
+  strangers TEXT
 );
 
 CREATE TABLE IF NOT EXISTS games (
@@ -97,6 +98,11 @@ def migrate_db(conn):
         except sqlite3.OperationalError:
             # колонка уже существует — пропускаем
             pass
+    # days: новые колонки
+    try:
+        conn.execute('ALTER TABLE days ADD COLUMN strangers TEXT')
+    except sqlite3.OperationalError:
+        pass
     conn.commit()
 
 
@@ -155,8 +161,8 @@ def upsert_day(conn, day_json: dict):
         """INSERT INTO days
            (logical_date, day_color, micro_summary, keywords, wake_up,
             morning, afternoon, evening, hygiene, location, misc,
-            raw_json, updated_at, needs_review, facts_to_check, dreams)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            raw_json, updated_at, needs_review, facts_to_check, dreams, strangers)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(logical_date) DO UPDATE SET
             day_color=excluded.day_color,
             micro_summary=excluded.micro_summary,
@@ -172,7 +178,8 @@ def upsert_day(conn, day_json: dict):
             updated_at=excluded.updated_at,
             needs_review=excluded.needs_review,
             facts_to_check=excluded.facts_to_check,
-            dreams=excluded.dreams""",
+            dreams=excluded.dreams,
+            strangers=excluded.strangers""",
         (
             day_json.get("date"),
             day_json.get("day_color"),
@@ -190,6 +197,7 @@ def upsert_day(conn, day_json: dict):
             int(day_json.get("needs_review", False)),
             json.dumps(day_json.get("facts_to_check", []), ensure_ascii=False),
             json.dumps(day_json.get("dreams", []), ensure_ascii=False),
+            json.dumps(day_json.get("strangers", []), ensure_ascii=False),
         ),
     )
     conn.commit()

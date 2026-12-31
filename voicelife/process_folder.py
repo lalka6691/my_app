@@ -232,6 +232,7 @@ class DaySchema(BaseModel):
     evening: str | None = None
     hygiene: list[str]
     location: str | None = None
+    strangers: list[dict] = []
     games: list[dict]
     expenses: list[dict]
     health: list[dict]

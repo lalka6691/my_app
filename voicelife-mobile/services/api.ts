@@ -1,5 +1,6 @@
 // HTTP-клиент к серверу VoiceLife (FastAPI).
 
+import { File, UploadTask, UploadType } from 'expo-file-system';
 import { getApiBase } from './config';
 import type {
   DayAudio,
@@ -87,34 +88,32 @@ export async function updateDay(date: string, payload: Partial<DayDetail>): Prom
   });
 }
 
-/** Загрузка одного аудиофайла: поле `file` + опциональный `recorded_at`. */
+/** Загрузка одного аудиофайла: поле `file` + опциональный `recorded_at`.
+ *
+ * Используется нативный UploadTask из expo-file-system: fetch+FormData с
+ * file:// URI в React Native/Expo Go не отправляет тело запроса.
+ */
 export async function uploadAudio(
   filePath: string,
   fileName: string,
   recordedAt: string,
 ): Promise<UploadResult> {
-  const form = new FormData();
-  form.append('file', {
-    uri: filePath,
-    name: fileName,
-    type: 'audio/mp4',
-  } as unknown as Blob);
-  form.append('recorded_at', recordedAt);
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 120000);
-  try {
-    const res = await fetch(getApiBase() + '/upload', {
-      method: 'POST',
-      body: form,
-      signal: controller.signal,
-    });
-    const text = await res.text();
-    if (!res.ok) throw new ApiError(res.status, text || 'HTTP ' + res.status);
-    return JSON.parse(text) as UploadResult;
-  } finally {
-    clearTimeout(timer);
+  const file = new File(filePath);
+  if (!file.exists) {
+    throw new ApiError(0, `Файл записи не найден: ${fileName}`);
   }
+  const task = new UploadTask(file, getApiBase() + '/upload', {
+    httpMethod: 'POST',
+    uploadType: UploadType.MULTIPART,
+    fieldName: 'file',
+    mimeType: 'audio/mp4',
+    parameters: { recorded_at: recordedAt },
+  });
+  const res = await task.uploadAsync();
+  if (res.status < 200 || res.status >= 300) {
+    throw new ApiError(res.status, res.body || 'HTTP ' + res.status);
+  }
+  return JSON.parse(res.body) as UploadResult;
 }
 
 /** Запуск пайплайна Whisper → LLM → SQLite → Excel. Может идти долго. */

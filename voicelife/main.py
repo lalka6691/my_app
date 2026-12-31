@@ -1,4 +1,4 @@
-﻿"""
+"""
 VoiceLife — FastAPI сервер (Спринт 1).
 
 Эндпоинты:
@@ -195,7 +195,7 @@ async def get_days():
     conn = db.init_db()
     try:
         cur = conn.execute(
-            "SELECT logical_date, day_color, micro_summary, needs_review, facts_to_check, dreams FROM days ORDER BY logical_date"
+            "SELECT logical_date, day_color, micro_summary, needs_review, facts_to_check, dreams, strangers, keywords FROM days ORDER BY logical_date"
         )
         days = []
         for row in cur.fetchall():
@@ -206,6 +206,8 @@ async def get_days():
                 "needs_review": bool(row[3]),
                 "facts_to_check": json.loads(row[4]) if row[4] else [],
                 "dreams": json.loads(row[5]) if row[5] else [],
+                "strangers": json.loads(row[6]) if row[6] else [],
+                "keywords": json.loads(row[7]) if row[7] else [],
             })
         return {"days": days, "count": len(days)}
     finally:
@@ -269,7 +271,7 @@ async def get_day(logical_date: str):
     conn = db.init_db()
     try:
         cur = conn.execute(
-            "SELECT logical_date, day_color, micro_summary, wake_up, morning, afternoon, evening, hygiene, location, misc, needs_review, facts_to_check, dreams FROM days WHERE logical_date=?",
+            "SELECT logical_date, day_color, micro_summary, wake_up, morning, afternoon, evening, hygiene, location, misc, needs_review, facts_to_check, dreams, strangers, keywords FROM days WHERE logical_date=?",
             (logical_date,),
         )
         row = cur.fetchone()
@@ -300,6 +302,8 @@ async def get_day(logical_date: str):
             "needs_review": bool(row[10]),
             "facts_to_check": json.loads(row[11]) if row[11] else [],
             "dreams": json.loads(row[12]) if row[12] else [],
+            "strangers": json.loads(row[13]) if row[13] else [],
+            "keywords": json.loads(row[14]) if row[14] else [],
             "games": [
                 {"title": g[0], "status": g[1], "with_whom": g[2], "impression": g[3]} for g in games
             ],
@@ -332,7 +336,7 @@ async def update_day(logical_date: str, request: dict):
         merged = dict(existing)
         for key in (
             "day_color", "micro_summary", "wake_up", "morning", "afternoon", "evening",
-            "hygiene", "location", "games", "expenses", "health", "misc",
+            "hygiene", "location", "strangers", "games", "expenses", "health", "misc",
             "needs_review", "facts_to_check", "dreams", "keywords",
         ):
             if key in request:
@@ -356,6 +360,7 @@ async def update_day(logical_date: str, request: dict):
                 location=merged.get("location"),
                 games=merged.get("games") or [],
                 expenses=merged.get("expenses") or [],
+                strangers=merged.get("strangers") or [],
                 health=merged.get("health") or [],
                 misc=merged.get("misc"),
                 needs_review=bool(merged.get("needs_review", False)),

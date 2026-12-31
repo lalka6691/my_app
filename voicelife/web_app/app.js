@@ -305,6 +305,7 @@ function populateForm(day) {
     document.getElementById('fieldEvening').value = day.evening || '';
     document.getElementById('fieldHygiene').value = Array.isArray(day.hygiene) ? day.hygiene.join(', ') : (day.hygiene || '');
     document.getElementById('fieldLocation').value = day.location || '';
+    document.getElementById('fieldStrangers').value = Array.isArray(day.strangers) ? JSON.stringify(day.strangers, null, 2) : (day.strangers || '');
     document.getElementById('fieldMisc').value = day.misc || '';
     document.getElementById('fieldGames').value = Array.isArray(day.games) ? JSON.stringify(day.games, null, 2) : (day.games || '');
     document.getElementById('fieldExpenses').value = Array.isArray(day.expenses) ? JSON.stringify(day.expenses, null, 2) : (day.expenses || '');
@@ -328,7 +329,7 @@ function validateJSON(fieldId, errorId) {
     catch (e) { errEl.textContent = 'Некорректный JSON'; errEl.style.display = 'block'; return false; }
 }
 
-['fieldWakeUp','fieldGames','fieldExpenses','fieldHealth','fieldDreams'].forEach(fid => {
+['fieldWakeUp','fieldGames','fieldExpenses','fieldHealth','fieldDreams','fieldStrangers'].forEach(fid => {
     const el = document.getElementById(fid);
     const errId = 'err' + fid.charAt(0).toUpperCase() + fid.slice(1);
     el.addEventListener('blur', () => validateJSON(fid, errId));
@@ -337,7 +338,7 @@ function validateJSON(fieldId, errorId) {
 
 dayForm.addEventListener('submit', async (e) => {
     e.preventDefault();
-    if (!validateJSON('fieldWakeUp','errWakeUp') || !validateJSON('fieldGames','errGames') || !validateJSON('fieldExpenses','errExpenses') || !validateJSON('fieldHealth','errHealth') || !validateJSON('fieldDreams','errDreams')) {
+    if (!validateJSON('fieldWakeUp','errWakeUp') || !validateJSON('fieldGames','errGames') || !validateJSON('fieldExpenses','errExpenses') || !validateJSON('fieldHealth','errHealth') || !validateJSON('fieldDreams','errDreams') || !validateJSON('fieldStrangers','errStrangers')) {
         showToast('Исправьте ошибки в JSON полях', 'error');
         return;
     }
@@ -356,6 +357,7 @@ dayForm.addEventListener('submit', async (e) => {
             evening: document.getElementById('fieldEvening').value || null,
             hygiene: document.getElementById('fieldHygiene').value.split(',').map(s => s.trim()).filter(s => s),
             location: document.getElementById('fieldLocation').value || null,
+            strangers: JSON.parse(document.getElementById('fieldStrangers').value || '[]'),
             games: JSON.parse(document.getElementById('fieldGames').value || '[]'),
             expenses: JSON.parse(document.getElementById('fieldExpenses').value || '[]'),
             health: JSON.parse(document.getElementById('fieldHealth').value || '[]'),

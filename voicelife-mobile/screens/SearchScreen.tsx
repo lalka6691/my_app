@@ -43,6 +43,8 @@ export default function SearchScreen({ navigation }: Props) {
       (d) =>
         d.date.includes(q) ||
         (d.micro_summary ?? '').toLowerCase().includes(q) ||
+        (d.keywords ?? []).some((k) => k.toLowerCase().includes(q)) ||
+        (d.strangers ?? []).some((s) => s.who.toLowerCase().includes(q) || (s.context ?? '').toLowerCase().includes(q)) ||
         d.facts_to_check.some((f) => f.toLowerCase().includes(q)) ||
         d.dreams.some((dr) => dr.text.toLowerCase().includes(q)),
     );

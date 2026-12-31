@@ -139,6 +139,23 @@ export default function DayCardScreen({ route }: Props) {
         </Block>
       ) : null}
 
+      {day.strangers && day.strangers.length > 0 ? (
+        <Block label="Посторонние люди">
+          {day.strangers.map((s, i) => (
+            <Text key={i} style={cs.text}>
+              • {s.who}
+              {s.context ? ` — ${s.context}` : ''}
+            </Text>
+          ))}
+        </Block>
+      ) : null}
+
+      {day.keywords && day.keywords.length > 0 ? (
+        <Block label="Ключевые слова">
+          <Text style={cs.muted}>{day.keywords.join(' · ')}</Text>
+        </Block>
+      ) : null}
+
       {day.games.length > 0 ? (
         <Block label="Игры">
           {day.games.map((g, i) => (
