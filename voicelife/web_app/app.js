@@ -298,6 +298,8 @@ function populateForm(day) {
     document.getElementById('fieldDate').value = day.date;
     document.getElementById('fieldDayColor').value = day.day_color || '';
     document.getElementById('fieldNeedsReview').value = day.needs_review ? '1' : '0';
+    document.getElementById('fieldMood').value = day.mood != null ? day.mood : '';
+    document.getElementById('fieldEnergy').value = day.energy != null ? day.energy : '';
     document.getElementById('fieldMicroSummary').value = day.micro_summary || '';
     document.getElementById('fieldWakeUp').value = typeof day.wake_up === 'string' ? day.wake_up : JSON.stringify(day.wake_up, null, 2);
     document.getElementById('fieldMorning').value = day.morning || '';
@@ -363,6 +365,8 @@ dayForm.addEventListener('submit', async (e) => {
             health: JSON.parse(document.getElementById('fieldHealth').value || '[]'),
             misc: document.getElementById('fieldMisc').value || null,
             needs_review: document.getElementById('fieldNeedsReview').value === '1',
+            mood: document.getElementById('fieldMood').value ? Number(document.getElementById('fieldMood').value) : null,
+            energy: document.getElementById('fieldEnergy').value ? Number(document.getElementById('fieldEnergy').value) : null,
             facts_to_check: document.getElementById('fieldFactsToCheck').value.split('\\n').map(s => s.trim()).filter(s => s),
             dreams: JSON.parse(document.getElementById('fieldDreams').value || '[]')
         };

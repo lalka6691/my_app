@@ -1,4 +1,4 @@
-﻿import sqlite3
+import sqlite3
 import json
 from pathlib import Path
 
@@ -22,7 +22,9 @@ CREATE TABLE IF NOT EXISTS days (
   needs_review INTEGER DEFAULT 0,
   facts_to_check TEXT,
   dreams TEXT,
-  strangers TEXT
+  strangers TEXT,
+  mood INTEGER,
+  energy INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS games (
@@ -103,6 +105,11 @@ def migrate_db(conn):
         conn.execute('ALTER TABLE days ADD COLUMN strangers TEXT')
     except sqlite3.OperationalError:
         pass
+    for _col, _type in (('mood', 'INTEGER'), ('energy', 'INTEGER')):
+        try:
+            conn.execute(f'ALTER TABLE days ADD COLUMN {_col} {_type}')
+        except sqlite3.OperationalError:
+            pass
     conn.commit()
 
 
@@ -161,8 +168,8 @@ def upsert_day(conn, day_json: dict):
         """INSERT INTO days
            (logical_date, day_color, micro_summary, keywords, wake_up,
             morning, afternoon, evening, hygiene, location, misc,
-            raw_json, updated_at, needs_review, facts_to_check, dreams, strangers)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            raw_json, updated_at, needs_review, facts_to_check, dreams, strangers, mood, energy)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(logical_date) DO UPDATE SET
             day_color=excluded.day_color,
             micro_summary=excluded.micro_summary,
@@ -179,7 +186,9 @@ def upsert_day(conn, day_json: dict):
             needs_review=excluded.needs_review,
             facts_to_check=excluded.facts_to_check,
             dreams=excluded.dreams,
-            strangers=excluded.strangers""",
+            strangers=excluded.strangers,
+            mood=excluded.mood,
+            energy=excluded.energy""",
         (
             day_json.get("date"),
             day_json.get("day_color"),
@@ -198,6 +207,8 @@ def upsert_day(conn, day_json: dict):
             json.dumps(day_json.get("facts_to_check", []), ensure_ascii=False),
             json.dumps(day_json.get("dreams", []), ensure_ascii=False),
             json.dumps(day_json.get("strangers", []), ensure_ascii=False),
+            day_json.get("mood"),
+            day_json.get("energy"),
         ),
     )
     conn.commit()

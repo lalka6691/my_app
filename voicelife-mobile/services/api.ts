@@ -69,14 +69,15 @@ export async function getNotes(date: string): Promise<NoteItem[]> {
   return data.notes ?? [];
 }
 
+/** Ручная правка ОДНОЙ заметки (по id). Раньше PUT /notes/{date} перезаписывал все заметки дня. */
 export async function updateNote(
-  date: string,
-  payload: { transcript: string; original_transcript: string; user_corrected: boolean },
+  noteId: number,
+  payload: { transcript: string; original_transcript?: string; user_corrected?: boolean },
 ): Promise<void> {
-  await request('/notes/' + encodeURIComponent(date), {
+  await request('/note/' + noteId, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ id: noteId, ...payload }),
   });
 }
 

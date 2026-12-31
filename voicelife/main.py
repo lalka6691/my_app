@@ -101,6 +101,12 @@ def _run_pipeline() -> dict:
         if not files:
             return {"processed": 0, "message": "Нет файлов в inbox/"}
 
+        if not process_folder.ensure_ollama_running():
+            raise HTTPException(
+                status_code=503,
+                detail="Ollama не запущена и не удалось её запустить. Запустите Ollama (меню Пуск) и повторите.",
+            )
+
         by_date = process_folder.transcribe_all(conn, files)
 
         total_dreams = 0
@@ -151,6 +157,12 @@ def _run_pipeline() -> dict:
             "low_confidence": total_low_conf,
             "message": f"Обработано {len(files)} файлов, дней: {len(by_date)}",
         }
+    except HTTPException:
+        try:
+            conn.close()
+        except Exception:
+            pass
+        raise
     except Exception as e:
         try:
             conn.close()
@@ -196,7 +208,9 @@ async def upload(
 
 
 @app.post("/process")
-async def process():
+def process():
+    """Запуск пайплайна. Обычный def — FastAPI выполнит в threadpool,
+    чтобы сервер не переставал отвечать на /days на время Whisper/LLM."""
     result = _run_pipeline()
     return JSONResponse(content=result)
 
@@ -206,7 +220,7 @@ async def get_days():
     conn = db.init_db()
     try:
         cur = conn.execute(
-            "SELECT logical_date, day_color, micro_summary, needs_review, facts_to_check, dreams, strangers, keywords FROM days ORDER BY logical_date"
+            "SELECT logical_date, day_color, micro_summary, needs_review, facts_to_check, dreams, strangers, keywords, mood, energy FROM days ORDER BY logical_date"
         )
         days = []
         for row in cur.fetchall():
@@ -219,6 +233,8 @@ async def get_days():
                 "dreams": json.loads(row[5]) if row[5] else [],
                 "strangers": json.loads(row[6]) if row[6] else [],
                 "keywords": json.loads(row[7]) if row[7] else [],
+                "mood": row[8],
+                "energy": row[9],
             })
         return {"days": days, "count": len(days)}
     finally:
@@ -282,7 +298,7 @@ async def get_day(logical_date: str):
     conn = db.init_db()
     try:
         cur = conn.execute(
-            "SELECT logical_date, day_color, micro_summary, wake_up, morning, afternoon, evening, hygiene, location, misc, needs_review, facts_to_check, dreams, strangers, keywords FROM days WHERE logical_date=?",
+            "SELECT logical_date, day_color, micro_summary, wake_up, morning, afternoon, evening, hygiene, location, misc, needs_review, facts_to_check, dreams, strangers, keywords, mood, energy FROM days WHERE logical_date=?",
             (logical_date,),
         )
         row = cur.fetchone()
@@ -315,6 +331,8 @@ async def get_day(logical_date: str):
             "dreams": json.loads(row[12]) if row[12] else [],
             "strangers": json.loads(row[13]) if row[13] else [],
             "keywords": json.loads(row[14]) if row[14] else [],
+            "mood": row[15],
+            "energy": row[16],
             "games": [
                 {"title": g[0], "status": g[1], "with_whom": g[2], "impression": g[3]} for g in games
             ],
@@ -348,7 +366,7 @@ async def update_day(logical_date: str, request: dict):
         for key in (
             "day_color", "micro_summary", "wake_up", "morning", "afternoon", "evening",
             "hygiene", "location", "strangers", "games", "expenses", "health", "misc",
-            "needs_review", "facts_to_check", "dreams", "keywords",
+            "needs_review", "facts_to_check", "dreams", "keywords", "mood", "energy",
         ):
             if key in request:
                 merged[key] = request[key]
@@ -363,6 +381,8 @@ async def update_day(logical_date: str, request: dict):
                 day_color=merged.get("day_color") or "blue",
                 micro_summary=merged.get("micro_summary") or "",
                 keywords=merged.get("keywords") or [],
+                mood=merged.get("mood"),
+                energy=merged.get("energy"),
                 wake_up=merged.get("wake_up") or {},
                 morning=merged.get("morning"),
                 afternoon=merged.get("afternoon"),
@@ -440,18 +460,62 @@ async def get_notes(logical_date: str):
 
 @app.put("/notes/{logical_date}")
 async def update_note(logical_date: str, request: dict):
-    """Сохраняет ручную правку транскрипции."""
+    """Сохраняет ручную правку ОДНОЙ транскрипции.
+
+    Ожидает `id` заметки в теле запроса (или в query `?id=`).
+    Без `id` — 400: раньше эндпоинт перезаписывал ВСЕ заметки дня одним текстом.
+    """
     conn = db.init_db()
     try:
-        transcript = request.get("transcript", "")
-        original_transcript = request.get("original_transcript", "")
-        user_corrected = request.get("user_corrected", False)
+        note_id = request.get("id")
+        if note_id is None:
+            raise HTTPException(
+                status_code=422,
+                detail="Нужен id заметки: PUT /notes/{id} или тело с {\"id\": ...}",
+            )
+        cur = conn.execute(
+            "SELECT id, transcript, original_transcript, user_corrected FROM notes WHERE id=? AND logical_date=?",
+            (note_id, logical_date),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail=f"Заметка {note_id} за {logical_date} не найдена")
+
+        transcript = request.get("transcript", row[1] or "")
+        # original_transcript не перезаписываем, если не передан
+        original_transcript = request.get("original_transcript", row[2])
+        user_corrected = bool(request.get("user_corrected", True))
         conn.execute(
-            "UPDATE notes SET transcript = ?, original_transcript = ?, user_corrected = ? WHERE logical_date = ?",
-            (transcript, original_transcript, int(user_corrected), logical_date),
+            "UPDATE notes SET transcript = ?, original_transcript = ?, user_corrected = ? WHERE id = ?",
+            (transcript, original_transcript, int(user_corrected), note_id),
         )
         conn.commit()
-        return {"status": "ok", "message": "Транскрипция сохранена"}
+        return {"status": "ok", "message": "Транскрипция сохранена", "id": note_id}
+    finally:
+        conn.close()
+
+
+@app.put("/note/{note_id}")
+async def update_note_by_id(note_id: int, request: dict):
+    """Ручная правка одной заметки: PUT /note/{note_id}."""
+    conn = db.init_db()
+    try:
+        cur = conn.execute(
+            "SELECT id, transcript, original_transcript FROM notes WHERE id=?",
+            (note_id,),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail=f"Заметка {note_id} не найдена")
+        transcript = request.get("transcript", row[1] or "")
+        original_transcript = request.get("original_transcript", row[2])
+        user_corrected = bool(request.get("user_corrected", True))
+        conn.execute(
+            "UPDATE notes SET transcript = ?, original_transcript = ?, user_corrected = ? WHERE id = ?",
+            (transcript, original_transcript, int(user_corrected), note_id),
+        )
+        conn.commit()
+        return {"status": "ok", "message": "Транскрипция сохранена", "id": note_id}
     finally:
         conn.close()
 

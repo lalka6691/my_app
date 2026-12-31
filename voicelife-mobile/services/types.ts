@@ -47,6 +47,8 @@ export interface DaySummary {
   dreams: Dream[];
   strangers: Stranger[];
   keywords: string[];
+  mood?: number | null;
+  energy?: number | null;
 }
 
 /** Полная карточка дня: GET /days/{date}. */
@@ -62,6 +64,8 @@ export interface DayDetail {
   location: string | null;
   strangers: Stranger[];
   keywords: string[];
+  mood?: number | null;
+  energy?: number | null;
   misc: string | null;
   needs_review: boolean;
   facts_to_check: string[];

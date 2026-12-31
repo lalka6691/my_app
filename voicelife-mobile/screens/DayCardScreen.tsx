@@ -120,6 +120,16 @@ export default function DayCardScreen({ route }: Props) {
       {day.micro_summary ? <Text style={[cs.text, styles.summary]}>{day.micro_summary}</Text> : null}
       {day.needs_review ? <Text style={{ color: colors.warning }}>⚠ Требует проверки</Text> : null}
 
+      {day.mood != null || day.energy != null ? (
+        <Block label="Настроение и энергия">
+          <Text style={cs.text}>
+            {day.mood != null ? `настроение: ${'★'.repeat(Math.max(0, Math.min(5, day.mood)))}${'☆'.repeat(5 - Math.max(0, Math.min(5, day.mood)))} (${day.mood}/5)` : ''}
+            {day.mood != null && day.energy != null ? '   ·   ' : ''}
+            {day.energy != null ? `энергия: ${day.energy}/5` : ''}
+          </Text>
+        </Block>
+      ) : null}
+
       <Block label="Пробуждение">
         {wakeText ? <Text style={cs.text}>{wakeText}</Text> : <Text style={cs.muted}>—</Text>}
       </Block>

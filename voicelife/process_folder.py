@@ -234,6 +234,8 @@ def transcribe_all(conn, files: list[Path]) -> dict[str, list[dict]]:
 class DaySchema(BaseModel):
     date: str
     day_color: str
+    mood: int | None = None
+    energy: int | None = None
     micro_summary: str
     keywords: list[str]
     wake_up: dict
@@ -266,6 +268,64 @@ def extract_facts_to_check(notes: list[dict]) -> list[str]:
                 seen.add(fact)
                 facts.append(fact)
     return facts
+
+
+def ensure_ollama_running(timeout: float = 20.0) -> bool:
+    """Проверяет доступность Ollama; если не отвечает — пробует запустить `ollama serve`.
+
+    Возвращает True, если Ollama доступна. Модель в VRAM при этом не грузится —
+    это делает только сам запрос структурирования (keep_alive=0 выгружает её потом).
+    """
+    import socket
+    import subprocess
+    import time as _time
+
+    host = os.getenv("OLLAMA_HOST", "http://localhost:11434")
+    # host может быть вида http://localhost:11434
+    parts = host.replace("http://", "").replace("https://", "").split(":")
+    h = parts[0] or "localhost"
+    port = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 11434
+
+    def _port_open() -> bool:
+        try:
+            with socket.create_connection((h, port), timeout=1.0):
+                return True
+        except OSError:
+            return False
+
+    if _port_open():
+        return True
+
+    candidates = [
+        os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Ollama", "ollama.exe"),
+        "ollama",
+    ]
+    started = False
+    for exe in candidates:
+        if exe != "ollama" and not os.path.exists(exe):
+            continue
+        try:
+            subprocess.Popen(
+                [exe, "serve"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            started = True
+            print(f"[Ollama] Не отвечала — запускаю: {exe} serve")
+            break
+        except Exception as e:
+            print(f"[Ollama] Не удалось запустить {exe}: {e}")
+    if not started:
+        return False
+
+    deadline = _time.time() + timeout
+    while _time.time() < deadline:
+        if _port_open():
+            print("[Ollama] Поднялась и отвечает.")
+            return True
+        _time.sleep(1.0)
+    return False
 
 
 def structure_day(ld: str, notes: list[dict]) -> dict:
