@@ -123,6 +123,7 @@ async function loadDays() {
         daysList = daysList.days || daysList;
         filteredDays = [...daysList];
         renderDays(filteredDays);
+        loadProcessLog();
     } catch (e) { daysGrid.innerHTML = '<div class="empty-state"><p>Ошибка загрузки дней.</p></div>'; }
 }
 
@@ -256,8 +257,11 @@ async function openDayEditor(day) {
         populateForm(currentDay);
         await loadDayAudio(day.date);
         await loadDayNotes(day.date);
+        await loadDayHistory(day.date);
         daysListSection.style.display = 'none';
         document.getElementById('calendarSection').style.display = 'none';
+        const logSection = document.getElementById('processLogSection');
+        if (logSection) logSection.style.display = 'none';
         dayEditorSection.style.display = 'block';
         document.getElementById('editorTitle').textContent = 'Редактирование: ' + currentDay.date;
         saveMessage.style.display = 'none';
@@ -322,6 +326,81 @@ async function loadDayNotes(date) {
         });
     } catch (e) {
         container.innerHTML = '<p class="hint">Не удалось загрузить заметки: ' + e.message + '</p>';
+    }
+}
+
+async function loadDayHistory(date) {
+    const container = document.getElementById('dayHistoryContainer');
+    if (!container) return;
+    container.innerHTML = '<p class="hint">Загрузка истории...</p>';
+    try {
+        const res = await fetch(API_BASE + '/days/' + date + '/history');
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        const revs = data.revisions || [];
+        if (revs.length === 0) {
+            container.innerHTML = '<p class="hint">История пуста.</p>';
+            return;
+        }
+        container.innerHTML = '';
+        revs.forEach((r) => {
+            const row = document.createElement('div');
+            row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;border-bottom:1px solid var(--border,#334155);padding:6px 0;font-size:13px;';
+            const info = document.createElement('span');
+            info.textContent = `${r.created_at || ''} · ${r.source || ''} · ${(r.micro_summary || '').slice(0, 60)}`;
+            info.style.flex = '1';
+            row.appendChild(info);
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'btn btn-secondary';
+            btn.textContent = '↩ Откатить';
+            btn.onclick = async () => {
+                if (!confirm('Откатить день к этой версии?')) return;
+                btn.disabled = true;
+                try {
+                    const rr = await fetch(API_BASE + '/days/' + date + '/revert/' + r.id, { method: 'POST' });
+                    if (!rr.ok) throw new Error('HTTP ' + rr.status);
+                    showToast('День откатан', 'success');
+                    await openDayEditor({ date });
+                    await loadDays();
+                } catch (e) {
+                    showToast('Ошибка отката: ' + e.message, 'error');
+                } finally {
+                    btn.disabled = false;
+                }
+            };
+            row.appendChild(btn);
+            container.appendChild(row);
+        });
+    } catch (e) {
+        container.innerHTML = '<p class="hint">Не удалось загрузить историю: ' + e.message + '</p>';
+    }
+}
+
+async function loadProcessLog() {
+    const container = document.getElementById('processLogContainer');
+    if (!container) return;
+    try {
+        const res = await fetch(API_BASE + '/process/log?limit=10');
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        const log = data.log || [];
+        if (log.length === 0) {
+            container.innerHTML = '<p class="hint">Обработок пока нет.</p>';
+            return;
+        }
+        container.innerHTML = '';
+        log.forEach((e) => {
+            const row = document.createElement('div');
+            const ok = e.status === 'ok';
+            row.style.cssText = 'font-size:13px;padding:4px 0;border-bottom:1px solid var(--border,#334155);';
+            row.textContent = `${ok ? '✅' : '❌'} ${e.started_at || ''} · ${e.what || ''} · ${e.message || ''}` +
+                (e.error ? ` — ${String(e.error).slice(0, 160)}` : '');
+            row.style.color = ok ? '' : 'var(--danger, #f87171)';
+            container.appendChild(row);
+        });
+    } catch (e) {
+        container.innerHTML = '<p class="hint">Журнал недоступен.</p>';
     }
 }
 
@@ -470,6 +549,8 @@ function backToList() {
     dayEditorSection.style.display = 'none';
     dayForm.reset();
     saveMessage.style.display = 'none';
+    const logSection = document.getElementById('processLogSection');
+    if (logSection) logSection.style.display = '';
     // вернуть текущий вид (список или календарь)
     if (currentView === 'calendar') {
         daysGrid.style.display = 'none';
@@ -495,6 +576,8 @@ document.getElementById('viewListBtn').addEventListener('click', () => {
     document.getElementById('daysGrid').style.display = '';
     document.getElementById('emptyState').style.display = '';
     document.getElementById('calendarSection').style.display = 'none';
+    const logSection = document.getElementById('processLogSection');
+    if (logSection) logSection.style.display = '';
     renderDays(filteredDays);
 });
 
@@ -505,6 +588,8 @@ document.getElementById('viewCalendarBtn').addEventListener('click', () => {
     document.getElementById('daysGrid').style.display = 'none';
     document.getElementById('emptyState').style.display = 'none';
     document.getElementById('calendarSection').style.display = 'block';
+    const logSection = document.getElementById('processLogSection');
+    if (logSection) logSection.style.display = 'none';
     renderDays(filteredDays);
 });
 
@@ -589,6 +674,33 @@ document.getElementById('processBtn').addEventListener('click', async () => {
         } finally {
             saveBtn.textContent = orig;
             saveBtn.disabled = false;
+        }
+    });
+})();
+
+// Кнопка «Перестроить день» (LLM по заметкам дня)
+(function initReprocessDay() {
+    const btn = document.getElementById('reprocessDayBtn');
+    if (!btn) return;
+    btn.addEventListener('click', async () => {
+        const date = document.getElementById('fieldLogicalDate')?.value || currentDay?.date;
+        if (!date) { showToast('День не выбран', 'error'); return; }
+        if (!confirm(`Перестроить день ${date} по заметкам (LLM)? Текущее состояние сохранится в истории.`)) return;
+        const orig = btn.textContent;
+        btn.textContent = '⏳ Перестройка...';
+        btn.disabled = true;
+        try {
+            const res = await fetch(API_BASE + '/process?date=' + encodeURIComponent(date), { method: 'POST' });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const data = await res.json();
+            showToast(data.message || 'День перестроен', 'success');
+            await openDayEditor({ date });
+            await loadDays();
+        } catch (e) {
+            showToast('Ошибка перестройки: ' + e.message, 'error');
+        } finally {
+            btn.textContent = orig;
+            btn.disabled = false;
         }
     });
 })();

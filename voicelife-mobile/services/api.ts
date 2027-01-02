@@ -5,8 +5,10 @@ import { getApiBase } from './config';
 import type {
   DayAudio,
   DayDetail,
+  DayHistoryItem,
   DaySummary,
   NoteItem,
+  ProcessLogEntry,
   ProcessResult,
   SearchResult,
   UploadResult,
@@ -133,6 +135,27 @@ export async function addTextNote(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ text, ...(recordedAt ? { recorded_at: recordedAt } : {}) }),
   });
+}
+
+/** Перестроить один день по его заметкам: POST /process?date=YYYY-MM-DD */
+export async function processDay(date: string): Promise<ProcessResult> {
+  return request<ProcessResult>('/process?date=' + encodeURIComponent(date), { method: 'POST' }, 30 * 60 * 1000);
+}
+
+/** Журнал последних обработок. */
+export async function getProcessLog(limit = 10): Promise<{ log: ProcessLogEntry[]; last_error: ProcessLogEntry | null }> {
+  return request('/process/log?limit=' + limit);
+}
+
+/** История изменений дня. */
+export async function getDayHistory(date: string): Promise<DayHistoryItem[]> {
+  const data = await request<{ date: string; revisions: DayHistoryItem[] }>('/days/' + encodeURIComponent(date) + '/history');
+  return data.revisions ?? [];
+}
+
+/** Откатить день к ревизии. */
+export async function revertDay(date: string, revisionId: number): Promise<void> {
+  await request('/days/' + encodeURIComponent(date) + '/revert/' + revisionId, { method: 'POST' });
 }
 
 /** Серверный полнотекстовый поиск по дням и полным транскриптам (notes.transcript). */

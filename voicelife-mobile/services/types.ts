@@ -118,6 +118,31 @@ export interface ProcessResult {
   message?: string;
 }
 
+/** Запись журнала обработок (GET /process/log) */
+export interface ProcessLogEntry {
+  id: number;
+  started_at: string | null;
+  finished_at: string | null;
+  status: 'running' | 'ok' | 'error' | string;
+  what: string | null;
+  files_total: number;
+  files_ok: number;
+  days: string[];
+  message: string | null;
+  error: string | null;
+}
+
+/** Элемент истории изменений дня (GET /days/{date}/history) */
+export interface DayHistoryItem {
+  id: number;
+  created_at: string;
+  source: string;
+  micro_summary: string | null;
+  day_color: string | null;
+  mood: number | null;
+  energy: number | null;
+}
+
 export type PendingStatus = 'QUEUED' | 'SENDING' | 'SENT' | 'ERROR';
 
 export interface PendingNote {

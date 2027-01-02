@@ -76,6 +76,36 @@ CREATE VIRTUAL TABLE IF NOT EXISTS days_fts USING fts5(
   logical_date, micro_summary, morning, afternoon, evening, misc,
   content='days', content_rowid='rowid'
 );
+
+CREATE TABLE IF NOT EXISTS process_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  started_at TEXT,
+  finished_at TEXT,
+  status TEXT,              -- 'running' | 'ok' | 'error'
+  what TEXT,                -- 'inbox' | 'day:2026-12-31'
+  files_total INTEGER DEFAULT 0,
+  files_ok INTEGER DEFAULT 0,
+  days TEXT,                -- JSON-массив обработанных дней
+  message TEXT,
+  error TEXT
+);
+
+CREATE TABLE IF NOT EXISTS day_revisions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  logical_date TEXT,
+  created_at TEXT,
+  source TEXT,              -- 'pipeline' | 'manual' | 'revert'
+  raw_json TEXT             -- состояние дня ДО изменения
+);
+
+CREATE TABLE IF NOT EXISTS note_revisions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  note_id INTEGER,
+  created_at TEXT,
+  actor TEXT,               -- 'web' | 'mobile' | 'api'
+  before_transcript TEXT,
+  after_transcript TEXT
+);
 '''
 
 
@@ -108,7 +138,7 @@ def migrate_db(conn):
         conn.execute('ALTER TABLE days ADD COLUMN strangers TEXT')
     except sqlite3.OperationalError:
         pass
-    for _col, _type in (('mood', 'INTEGER'), ('energy', 'INTEGER'), ('review_reasons', 'TEXT')):
+    for _col, _type in (('mood', 'INTEGER'), ('energy', 'INTEGER'), ('review_reasons', 'TEXT'), ('manually_edited', 'INTEGER DEFAULT 0')):
         try:
             conn.execute(f'ALTER TABLE days ADD COLUMN {_col} {_type}')
         except sqlite3.OperationalError:
@@ -118,9 +148,23 @@ def migrate_db(conn):
 
 def init_db():
     DB_PATH.parent.mkdir(exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=10)
+    # WAL + busy_timeout: снижают шансы «database is locked» при параллельных запросах
+    try:
+        conn.execute('PRAGMA journal_mode=WAL')
+        conn.execute('PRAGMA busy_timeout=5000')
+    except sqlite3.Error:
+        pass
     conn.executescript(SCHEMA)
     migrate_db(conn)
+    # Зависшие «running» записи (сервер упал/перезапустился) → помечаем как ошибку
+    try:
+        conn.execute(
+            "UPDATE process_log SET status='error', error='прервано (сервер перезапущен)', "
+            "finished_at=COALESCE(finished_at, started_at) WHERE status='running'"
+        )
+    except sqlite3.Error:
+        pass
     conn.commit()
     return conn
 
@@ -193,12 +237,32 @@ def save_note(
 
 
 def upsert_day(conn, day_json: dict):
+    """Создаёт/обновляет день. Перед перезаписью существующего дня сохраняет
+    его предыдущее состояние в day_revisions (история изменений).
+
+    manually_edited берётся из day_json (если не задано — берётся из БД/0).
+    """
+    ld = day_json.get("date")
+    prev = conn.execute("SELECT raw_json, manually_edited FROM days WHERE logical_date=?", (ld,)).fetchone()
+    if prev:
+        source = day_json.get("revision_source", "pipeline")
+        conn.execute(
+            "INSERT INTO day_revisions (logical_date, created_at, source, raw_json) VALUES (?, ?, ?, ?)",
+            (ld, datetime_now_iso(), source, prev[0]),
+        )
+        # ограничим историю: держим последние 30 ревизий на день
+        conn.execute(
+            """DELETE FROM day_revisions WHERE logical_date=? AND id NOT IN (
+                   SELECT id FROM day_revisions WHERE logical_date=? ORDER BY id DESC LIMIT 30)""",
+            (ld, ld),
+        )
+    manually_edited = int(day_json.get("manually_edited", prev[1] if prev else 0) or 0)
     conn.execute(
         """INSERT INTO days
            (logical_date, day_color, micro_summary, keywords, wake_up,
             morning, afternoon, evening, hygiene, location, misc,
-            raw_json, updated_at, needs_review, facts_to_check, dreams, strangers, mood, energy, review_reasons)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            raw_json, updated_at, needs_review, facts_to_check, dreams, strangers, mood, energy, review_reasons, manually_edited)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(logical_date) DO UPDATE SET
             day_color=excluded.day_color,
             micro_summary=excluded.micro_summary,
@@ -218,7 +282,8 @@ def upsert_day(conn, day_json: dict):
             strangers=excluded.strangers,
             mood=excluded.mood,
             energy=excluded.energy,
-            review_reasons=excluded.review_reasons""",
+            review_reasons=excluded.review_reasons,
+            manually_edited=excluded.manually_edited""",
         (
             day_json.get("date"),
             day_json.get("day_color"),
@@ -240,6 +305,7 @@ def upsert_day(conn, day_json: dict):
             day_json.get("mood"),
             day_json.get("energy"),
             json.dumps(day_json.get("review_reasons", []), ensure_ascii=False),
+            manually_edited,
         ),
     )
     conn.commit()
@@ -251,4 +317,103 @@ def mark_processed(conn, file_hash: str, logical_date: str, processed_at: str):
         (file_hash, logical_date, processed_at),
     )
     conn.commit()
+
+
+# --- История изменений, журнал обработок, ревизии ---
+
+def datetime_now_iso() -> str:
+    from datetime import datetime
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def log_process_start(conn, what: str, files_total: int = 0) -> int:
+    cur = conn.execute(
+        "INSERT INTO process_log (started_at, status, what, files_total) VALUES (?, 'running', ?, ?)",
+        (datetime_now_iso(), what, files_total),
+    )
+    conn.commit()
+    return cur.lastrowid
+
+
+def log_process_finish(conn, log_id: int, status: str, files_ok: int = 0, days=None, message: str = "", error: str = ""):
+    conn.execute(
+        "UPDATE process_log SET finished_at=?, status=?, files_ok=?, days=?, message=?, error=? WHERE id=?",
+        (
+            datetime_now_iso(),
+            status,
+            files_ok,
+            json.dumps(days or [], ensure_ascii=False),
+            message,
+            (error or "")[:4000] or None,
+            log_id,
+        ),
+    )
+    conn.commit()
+
+
+def get_process_log(conn, limit: int = 20) -> list[dict]:
+    cur = conn.execute(
+        "SELECT id, started_at, finished_at, status, what, files_total, files_ok, days, message, error "
+        "FROM process_log ORDER BY id DESC LIMIT ?",
+        (limit,),
+    )
+    out = []
+    for r in cur.fetchall():
+        out.append({
+            "id": r[0], "started_at": r[1], "finished_at": r[2], "status": r[3], "what": r[4],
+            "files_total": r[5], "files_ok": r[6],
+            "days": json.loads(r[7]) if r[7] else [], "message": r[8], "error": r[9],
+        })
+    return out
+
+
+def get_day_revisions(conn, logical_date: str, limit: int = 30) -> list[dict]:
+    cur = conn.execute(
+        "SELECT id, created_at, source, raw_json FROM day_revisions WHERE logical_date=? ORDER BY id DESC LIMIT ?",
+        (logical_date, limit),
+    )
+    out = []
+    for r in cur.fetchall():
+        try:
+            raw = json.loads(r[3]) if r[3] else {}
+        except Exception:
+            raw = {}
+        out.append({"id": r[0], "created_at": r[1], "source": r[2], "day": raw})
+    return out
+
+
+def get_day_revision(conn, revision_id: int):
+    cur = conn.execute(
+        "SELECT id, logical_date, created_at, source, raw_json FROM day_revisions WHERE id=?",
+        (revision_id,),
+    )
+    r = cur.fetchone()
+    if not r:
+        return None
+    try:
+        raw = json.loads(r[4]) if r[4] else {}
+    except Exception:
+        raw = {}
+    return {"id": r[0], "logical_date": r[1], "created_at": r[2], "source": r[3], "day": raw}
+
+
+def save_note_revision(conn, note_id: int, actor: str, before: str, after: str):
+    conn.execute(
+        "INSERT INTO note_revisions (note_id, created_at, actor, before_transcript, after_transcript) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (note_id, datetime_now_iso(), actor, before or "", after or ""),
+    )
+    conn.commit()
+
+
+def get_note_revisions(conn, note_id: int, limit: int = 20) -> list[dict]:
+    cur = conn.execute(
+        "SELECT id, created_at, actor, before_transcript, after_transcript FROM note_revisions "
+        "WHERE note_id=? ORDER BY id DESC LIMIT ?",
+        (note_id, limit),
+    )
+    return [
+        {"id": r[0], "created_at": r[1], "actor": r[2], "before": r[3], "after": r[4]}
+        for r in cur.fetchall()
+    ]
 

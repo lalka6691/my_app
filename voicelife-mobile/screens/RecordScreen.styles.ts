@@ -34,6 +34,9 @@ export const recordStyles = StyleSheet.create({
   actionBtnDisabled: { opacity: 0.5 },
   actionBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
   sectionTitle: { color: colors.text, fontSize: 16, fontWeight: '700', marginBottom: 8 },
+  errorBox: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.card, borderRadius: 10, padding: 10, marginBottom: 10 },
+  errorText: { color: colors.warning, fontSize: 12, flex: 1 },
+  errorBtn: { backgroundColor: colors.cardAlt, borderRadius: 8, paddingVertical: 8, paddingHorizontal: 12 },
   textNoteBox: { gap: 8, marginBottom: 14 },
   textNoteInput: {
     backgroundColor: colors.card,

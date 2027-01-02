@@ -8,7 +8,7 @@ import {
 } from 'expo-audio';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 
-import { addTextNote, checkHealth, uploadAudio } from '../services/api';
+import { addTextNote, checkHealth, getProcessLog, processInbox, uploadAudio } from '../services/api';
 import {
   deletePendingNote,
   getAllPendingNotes,
@@ -54,6 +54,8 @@ export default function RecordScreen({ navigation }: Props) {
   const [isSendingText, setIsSendingText] = useState(false);
   const [serverOnline, setServerOnline] = useState<boolean | null>(null);
   const [statusLine, setStatusLine] = useState('Готово к записи');
+  const [lastError, setLastError] = useState<string | null>(null);
+  const [isRetrying, setIsRetrying] = useState(false);
   const recordingStartedAt = useRef<Date | null>(null);
 
   const refresh = useCallback(async () => {
@@ -61,8 +63,31 @@ export default function RecordScreen({ navigation }: Props) {
   }, []);
 
   const ping = useCallback(async () => {
-    setServerOnline(await checkHealth());
+    const ok = await checkHealth();
+    setServerOnline(ok);
+    if (ok) {
+      try {
+        const res = await getProcessLog(1);
+        setLastError(res.last_error ? `${res.last_error.what || ''}: ${res.last_error.error || ''}` : null);
+      } catch {
+        // журнал недоступен — не критично
+      }
+    }
   }, []);
+
+  async function retryProcess() {
+    setIsRetrying(true);
+    try {
+      const res = await processInbox();
+      Alert.alert('Готово', res.message ?? 'Обработка завершена');
+      await ping();
+    } catch (e) {
+      Alert.alert('Ошибка обработки', e instanceof Error ? e.message : String(e));
+      await ping();
+    } finally {
+      setIsRetrying(false);
+    }
+  }
 
   async function startRecording() {
     try {
@@ -194,6 +219,15 @@ export default function RecordScreen({ navigation }: Props) {
 
       {isRecording && <Text style={styles.timer}>{formatTimer(elapsed)}</Text>}
       <Text style={styles.statusLine}>{statusLine}</Text>
+
+      {lastError ? (
+        <View style={styles.errorBox}>
+          <Text style={styles.errorText} numberOfLines={2}>⚠ Последняя обработка: {lastError}</Text>
+          <Pressable onPress={retryProcess} disabled={isRetrying} style={[styles.errorBtn, isRetrying && styles.actionBtnDisabled]}>
+            <Text style={styles.actionBtnText}>{isRetrying ? '…' : 'Повторить'}</Text>
+          </Pressable>
+        </View>
+      ) : null}
 
       <View style={styles.actionsRow}>
         <Pressable

@@ -73,11 +73,20 @@
                 </div>
             </section>
 
+            <section id="processLogSection" class="card" style="margin-top:16px;">
+                <h2>🧾 Последние обработки</h2>
+                <div id="processLogContainer">
+                    <p class="hint">Нет данных.</p>
+                </div>
+            </section>
             <section id="dayEditorSection" style="display: none;">
                 <div class="editor-header">
                     <button id="backToListBtn" class="btn btn-secondary">← Назад к списку</button>
                     <h2 id="editorTitle">Редактирование дня</h2>
-                    <button id="saveBtn" class="btn btn-success">💾 Сохранить</button>
+                    <div style="display:flex;gap:8px;">
+                        <button id="reprocessDayBtn" class="btn btn-warning" title="Перестроить день по заметкам (LLM)">🔄 Перестроить день</button>
+                        <button id="saveBtn" class="btn btn-success">💾 Сохранить</button>
+                    </div>
                 </div>
                 <div class="tabs">
                     <button class="tab-btn active" onclick="showTab('main')">Основное</button>
@@ -194,6 +203,12 @@
                             <label>Заметки дня (голос и текст)</label>
                             <div id="dayNotesContainer">
                                 <p class="hint">Заметок пока нет.</p>
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label>История изменений дня</label>
+                            <div id="dayHistoryContainer">
+                                <p class="hint">История пуста.</p>
                             </div>
                         </div>
                         <div class="form-group">

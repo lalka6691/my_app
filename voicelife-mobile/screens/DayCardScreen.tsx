@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 
 import { absoluteUrl } from '../services/config';
-import { getDay, getDayAudio, getNotes } from '../services/api';
+import { addTextNote, getDay, getDayAudio, getNotes, processDay } from '../services/api';
 import { colorMap, colors } from '../services/theme';
 import type { DayAudio, DayDetail, NoteItem } from '../services/types';
 import type { RootStackParamList } from '../services/navigation';
@@ -19,6 +19,23 @@ const styles = StyleSheet.create({
   noteBox: { marginBottom: 8 },
   audioRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
   playBtn: { fontWeight: '700', fontSize: 14, paddingLeft: 10 },
+  noteInput: {
+    backgroundColor: colors.cardAlt,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 10,
+    color: colors.text,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 15,
+    minHeight: 60,
+    marginBottom: 8,
+  },
+  actionsRow: { flexDirection: 'row', gap: 8 },
+  actionBtn: { flex: 1, backgroundColor: colors.accent, borderRadius: 10, paddingVertical: 12, alignItems: 'center' },
+  actionBtnAlt: { backgroundColor: colors.cardAlt },
+  actionBtnDisabled: { opacity: 0.5 },
+  actionBtnText: { color: '#fff', fontWeight: '700', fontSize: 14 },
 });
 
 function Block({ label, children }: { label: string; children: React.ReactNode }) {
@@ -61,6 +78,36 @@ export default function DayCardScreen({ route }: Props) {
   const [notes, setNotes] = useState<NoteItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [newNote, setNewNote] = useState('');
+
+  async function doReprocess() {
+    setBusy(true);
+    try {
+      const res = await processDay(date);
+      Alert.alert('Готово', res.message ?? 'День перестроен');
+      await load();
+    } catch (e) {
+      Alert.alert('Ошибка перестройки', e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addNoteAndReprocess() {
+    const text = newNote.trim();
+    if (!text) return;
+    setBusy(true);
+    try {
+      await addTextNote(text, `${date} 12:00`);
+      setNewNote('');
+      await doReprocess();
+    } catch (e) {
+      Alert.alert('Ошибка', e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -263,6 +310,30 @@ export default function DayCardScreen({ route }: Props) {
           ))}
         </Block>
       ) : null}
+
+      <Block label="Дописать день">
+        <TextInput
+          style={styles.noteInput}
+          placeholder="Добавить заметку к этому дню…"
+          placeholderTextColor={colors.textMuted}
+          value={newNote}
+          onChangeText={setNewNote}
+          multiline
+          editable={!busy}
+        />
+        <View style={styles.actionsRow}>
+          <Pressable
+            style={[styles.actionBtn, (busy || !newNote.trim()) && styles.actionBtnDisabled]}
+            onPress={addNoteAndReprocess}
+            disabled={busy || !newNote.trim()}
+          >
+            <Text style={styles.actionBtnText}>{busy ? '…' : '+ Заметка и перестроить'}</Text>
+          </Pressable>
+          <Pressable style={[styles.actionBtn, styles.actionBtnAlt, busy && styles.actionBtnDisabled]} onPress={doReprocess} disabled={busy}>
+            <Text style={styles.actionBtnText}>{busy ? '…' : '🔄 Перестроить день'}</Text>
+          </Pressable>
+        </View>
+      </Block>
     </ScrollView>
   );
 }

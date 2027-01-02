@@ -59,6 +59,10 @@ ARCHIVE = Path("archive")
 OUTPUT = Path("output")
 _AUDIO_PATH_CACHE: dict[str, Path] = {}
 
+# Защита от параллельной обработки (один тяжёлый пайплайн за раз)
+import threading
+_PROCESS_LOCK = threading.Lock()
+
 
 def _ensure_dirs():
     INBOX.mkdir(exist_ok=True)
@@ -111,26 +115,42 @@ def _notes_for_day(conn, ld: str) -> list[dict]:
     return notes
 
 
-def _run_pipeline() -> dict:
+def _run_pipeline(date: Optional[str] = None) -> dict:
+    """Обработка inbox и/или переструктурирование дня.
+
+    date=None  — обычный режим: все файлы из inbox + дни с необработанными
+                 текстовыми заметками.
+    date=YYYY-MM-DD — перестроить ТОЛЬКО этот день по его заметкам (notes),
+                 не трогая файлы inbox.
+    """
     conn = db.init_db()
+    log_id = db.log_process_start(conn, what=(f"day:{date}" if date else "inbox"))
     try:
         audio_exts = {".m4a", ".mp3", ".wav", ".ogg", ".opus", ".aac"}
-        files = [p for p in INBOX.iterdir() if p.suffix.lower() in audio_exts]
-
-        # Дни с ещё не структурированными текстовыми заметками
+        files: list[Path] = []
         days_to_process: set[str] = set()
-        text_days = conn.execute(
-            """SELECT DISTINCT n.logical_date
-               FROM notes n
-               LEFT JOIN processed_files p ON p.file_hash = n.file_hash
-               WHERE n.source='text' AND p.file_hash IS NULL"""
-        ).fetchall()
-        for (ld,) in text_days:
-            if ld:
-                days_to_process.add(ld)
 
-        if not files and not days_to_process:
-            return {"processed": 0, "message": "Нет файлов в inbox/ и текстовых заметок"}
+        if date:
+            days_to_process.add(date)
+        else:
+            files = [p for p in INBOX.iterdir() if p.suffix.lower() in audio_exts]
+
+            # Дни с ещё не структурированными текстовыми заметками
+            text_days = conn.execute(
+                """SELECT DISTINCT n.logical_date
+                   FROM notes n
+                   LEFT JOIN processed_files p ON p.file_hash = n.file_hash
+                   WHERE n.source='text' AND p.file_hash IS NULL"""
+            ).fetchall()
+            for (ld,) in text_days:
+                if ld:
+                    days_to_process.add(ld)
+
+            if not files and not days_to_process:
+                msg = "Нет файлов в inbox/ и текстовых заметок"
+                db.log_process_finish(conn, log_id, "ok", message=msg)
+                conn.close()
+                return {"processed": 0, "message": msg}
 
         if not process_folder.ensure_ollama_running():
             raise HTTPException(
@@ -196,22 +216,29 @@ def _run_pipeline() -> dict:
                 dest.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(f), str(dest / f.name))
 
-        conn.close()
-        return {
+        result = {
             "processed": len(files),
             "days": sorted(days_to_process),
             "dreams": total_dreams,
             "low_confidence": total_low_conf,
-            "message": f"Обработано {len(files)} файлов, дней: {len(days_to_process)}",
+            "message": (f"День {date} перестроен" if date
+                        else f"Обработано {len(files)} файлов, дней: {len(days_to_process)}"),
         }
-    except HTTPException:
+        db.log_process_finish(
+            conn, log_id, "ok", files_ok=len(files), days=sorted(days_to_process), message=result["message"]
+        )
+        conn.close()
+        return result
+    except HTTPException as he:
         try:
+            db.log_process_finish(conn, log_id, "error", error=str(he.detail))
             conn.close()
         except Exception:
             pass
         raise
     except Exception as e:
         try:
+            db.log_process_finish(conn, log_id, "error", error=f"{type(e).__name__}: {e}")
             conn.close()
         except Exception:
             pass
@@ -255,11 +282,34 @@ async def upload(
 
 
 @app.post("/process")
-def process():
+def process(date: Optional[str] = None):
     """Запуск пайплайна. Обычный def — FastAPI выполнит в threadpool,
-    чтобы сервер не переставал отвечать на /days на время Whisper/LLM."""
-    result = _run_pipeline()
-    return JSONResponse(content=result)
+    чтобы сервер не переставал отвечать на /days на время Whisper/LLM.
+
+    `date=YYYY-MM-DD` (query) — перестроить только этот день по его заметкам.
+    Защищён от параллельного запуска (409, если обработка уже идёт).
+    """
+    if not _PROCESS_LOCK.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="Обработка уже идёт, подождите")
+    try:
+        result = _run_pipeline(date=date)
+        return JSONResponse(content=result)
+    except HTTPException:
+        raise
+    finally:
+        _PROCESS_LOCK.release()
+
+
+@app.get("/process/log")
+async def process_log(limit: int = 20):
+    """Журнал последних обработок (для «Повторить» и диагностики)."""
+    conn = db.init_db()
+    try:
+        entries = db.get_process_log(conn, limit=limit)
+        last_error = next((e for e in entries if e["status"] == "error"), None)
+        return {"log": entries, "last_error": last_error}
+    finally:
+        conn.close()
 
 
 @app.get("/days")
@@ -267,7 +317,7 @@ async def get_days():
     conn = db.init_db()
     try:
         cur = conn.execute(
-            "SELECT logical_date, day_color, micro_summary, needs_review, facts_to_check, dreams, strangers, keywords, mood, energy, review_reasons FROM days ORDER BY logical_date"
+            "SELECT logical_date, day_color, micro_summary, needs_review, facts_to_check, dreams, strangers, keywords, mood, energy, review_reasons, manually_edited FROM days ORDER BY logical_date"
         )
         days = []
         for row in cur.fetchall():
@@ -283,6 +333,7 @@ async def get_days():
                 "mood": row[8],
                 "energy": row[9],
                 "review_reasons": json.loads(row[10]) if row[10] else [],
+                "manually_edited": bool(row[11]),
             })
         return {"days": days, "count": len(days)}
     finally:
@@ -412,7 +463,7 @@ async def get_day(logical_date: str):
     conn = db.init_db()
     try:
         cur = conn.execute(
-            "SELECT logical_date, day_color, micro_summary, wake_up, morning, afternoon, evening, hygiene, location, misc, needs_review, facts_to_check, dreams, strangers, keywords, mood, energy, review_reasons FROM days WHERE logical_date=?",
+            "SELECT logical_date, day_color, micro_summary, wake_up, morning, afternoon, evening, hygiene, location, misc, needs_review, facts_to_check, dreams, strangers, keywords, mood, energy, review_reasons, manually_edited FROM days WHERE logical_date=?",
             (logical_date,),
         )
         row = cur.fetchone()
@@ -448,6 +499,7 @@ async def get_day(logical_date: str):
             "mood": row[15],
             "energy": row[16],
             "review_reasons": json.loads(row[17]) if row[17] else [],
+            "manually_edited": bool(row[18]),
             "games": [
                 {"title": g[0], "status": g[1], "with_whom": g[2], "impression": g[3]} for g in games
             ],
@@ -519,6 +571,8 @@ async def update_day(logical_date: str, request: dict):
 
         day_dict = validated.model_dump()
         day_dict["updated_at"] = merged["updated_at"]
+        day_dict["manually_edited"] = 1
+        day_dict["revision_source"] = "manual"
         db.upsert_day(conn, day_dict)
 
         # Синхронизируем дочерние таблицы, если они были переданы
@@ -686,7 +740,98 @@ async def update_note_by_id(note_id: int, request: dict):
             (transcript, original_transcript, int(user_corrected), note_id),
         )
         conn.commit()
+        # история правки заметки
+        try:
+            if (row[1] or "") != (transcript or ""):
+                db.save_note_revision(conn, note_id, request.get("actor", "api"), row[1] or "", transcript or "")
+        except Exception:
+            pass
         return {"status": "ok", "message": "Транскрипция сохранена", "id": note_id}
+    finally:
+        conn.close()
+
+
+@app.get("/note/{note_id}/history")
+async def note_history(note_id: int, limit: int = 20):
+    """История правок одной заметки."""
+    conn = db.init_db()
+    try:
+        return {"note_id": note_id, "revisions": db.get_note_revisions(conn, note_id, limit=limit)}
+    finally:
+        conn.close()
+
+
+@app.get("/days/{logical_date}/history")
+async def day_history(logical_date: str, limit: int = 30):
+    """История изменений дня (состояния ДО каждой перезаписи)."""
+    conn = db.init_db()
+    try:
+        conn.execute("SELECT 1 FROM days WHERE logical_date=?", (logical_date,)).fetchone()
+        revisions = db.get_day_revisions(conn, logical_date, limit=limit)
+        # краткая сводка без полного JSON (для списка)
+        brief = []
+        for r in revisions:
+            day = r.get("day") or {}
+            brief.append({
+                "id": r["id"],
+                "created_at": r["created_at"],
+                "source": r["source"],
+                "micro_summary": day.get("micro_summary"),
+                "day_color": day.get("day_color"),
+                "mood": day.get("mood"),
+                "energy": day.get("energy"),
+            })
+        return {"date": logical_date, "revisions": brief}
+    finally:
+        conn.close()
+
+
+@app.post("/days/{logical_date}/revert/{revision_id}")
+async def revert_day(logical_date: str, revision_id: int):
+    """Откатить день к состоянию из ревизии."""
+    conn = db.init_db()
+    try:
+        rev = db.get_day_revision(conn, revision_id)
+        if not rev or rev["logical_date"] != logical_date:
+            raise HTTPException(status_code=404, detail="Ревизия не найдена")
+        day = rev["day"] or {}
+        if not day:
+            raise HTTPException(status_code=422, detail="Пустая ревизия")
+        # сохраняем текущее состояние перед откатом
+        cur = conn.execute("SELECT raw_json FROM days WHERE logical_date=?", (logical_date,)).fetchone()
+        if cur:
+            conn.execute(
+                "INSERT INTO day_revisions (logical_date, created_at, source, raw_json) VALUES (?, ?, 'pre-revert', ?)",
+                (logical_date, db.datetime_now_iso(), cur[0]),
+            )
+            conn.commit()
+        day["date"] = logical_date
+        # восстанавливаем связанные таблицы
+        for table, cols, key in (
+            ("games", ("title", "status", "with_whom", "impression"), "games"),
+            ("expenses", ("item", "cost", "note"), "expenses"),
+            ("health", ("topic", "details"), "health"),
+        ):
+            conn.execute(f"DELETE FROM {table} WHERE logical_date=?", (logical_date,))
+            for item in day.get(key) or []:
+                if not isinstance(item, dict):
+                    continue
+                vals = [item.get(c) for c in cols]
+                conn.execute(
+                    f"INSERT INTO {table} (logical_date, {','.join(cols)}) VALUES (?, {','.join('?' * len(cols))})",
+                    (logical_date, *vals),
+                )
+        day["revision_source"] = "revert"
+        day["manually_edited"] = 0
+        db.upsert_day(conn, day)
+        # помечаем текстовые заметки дня обработанными (чтобы пайплайн не перетёр откат)
+        conn.execute(
+            """INSERT OR IGNORE INTO processed_files (file_hash, logical_date, processed_at)
+               SELECT file_hash, ?, ? FROM notes WHERE logical_date=? AND source='text'""",
+            (logical_date, datetime.now().isoformat(), logical_date),
+        )
+        conn.commit()
+        return {"status": "ok", "message": f"День {logical_date} откатан к ревизии {revision_id}"}
     finally:
         conn.close()
 
